@@ -3642,6 +3642,79 @@ const callOn = async (handler, payload) => {
   }
 }
 
+{
+  // DSH 0.2.3-alpha.3 renamed the host fence: HostConnectionService no longer
+  // exposes `requestRejection()`; the public contract is
+  // `admit(req) -> { peer } | { rejection: 401|403|503 }`. Probing only the old
+  // verb left connectionGate null on alpha.3, so the host authenticated the
+  // request and the plugin still answered every write with 503. The route must
+  // attach to `admit` (and to the trust-only `isTrustedRequest` shape), while
+  // keeping the old `requestRejection` contract and its fail-closed reading of
+  // an unexpected value.
+  const home = scratchHome("-admit")
+  await mkdir(join(home, "instruction-memory"), { recursive: true })
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  const entry = {
+    id: "admit-probe", title: "ADMIT", content: "x", mode: "always",
+    when: "", priority: 1, enabled: true, updatedAt: 0,
+  }
+  try {
+    const admitted = await mountWithHome(home, { connection: { admit: () => ({ peer: { id: "peer-1" } }) } })
+    const saved = await callOn(admitted, { method: "save-entry", args: { entry } })
+    check("alpha.3 fence: admit() returning { peer } serves a write (no 503)",
+      saved.status === 200 && saved.json.ok === true,
+      "status=" + saved.status + " ok=" + saved.json.ok)
+
+    for (const [label, value, expected] of [
+      ["{ rejection: 401 }", { rejection: 401 }, 401],
+      ["{ rejection: 403 }", { rejection: 403 }, 403],
+      ["{ rejection: 503 }", { rejection: 503 }, 503],
+    ]) {
+      const handler = await mountWithHome(home, { connection: { admit: () => value } })
+      const res = await callOn(handler, { method: "state" })
+      check("alpha.3 fence: admit() returning " + label + " is refused (" + expected + ")",
+        res.status === expected, "status=" + res.status)
+    }
+    for (const [label, value] of [
+      ["undefined", undefined],
+      ["a bare object", {}],
+      ["{ peer: null }", { peer: null }],
+      ["{ status: 200 }", { status: 200 }],
+    ]) {
+      const handler = await mountWithHome(home, { connection: { admit: () => value } })
+      const res = await callOn(handler, { method: "state" })
+      check("alpha.3 fence: an undocumented admit() shape (" + label + ") fails closed (401)",
+        res.status === 401, "status=" + res.status)
+    }
+
+    const trusted = await mountWithHome(home, { connection: { isTrustedRequest: () => true } })
+    const trustedSave = await callOn(trusted, { method: "save-entry", args: { entry } })
+    check("alpha.3 fence: isTrustedRequest() true admits a write",
+      trustedSave.status === 200 && trustedSave.json.ok === true,
+      "status=" + trustedSave.status + " ok=" + trustedSave.json.ok)
+    const untrusted = await mountWithHome(home, { connection: { isTrustedRequest: () => false } })
+    const untrustedState = await callOn(untrusted, { method: "state" })
+    check("alpha.3 fence: isTrustedRequest() false is refused (403)",
+      untrustedState.status === 403, "status=" + untrustedState.status)
+
+    // The gate must be the CAUSE, not a coincidence: with no connection service
+    // and no opt-in the same write is still refused (503).
+    delete process.env.DSH_INSTRUCTION_MEMORY_ALLOW_UNGUARDED_WRITES
+    try {
+      const noGate = await mountWithHome(home)
+      const refused = await callOn(noGate, { method: "save-entry", args: { entry } })
+      check("alpha.3 fence: without a connection service writes stay fail-closed (503)",
+        refused.status === 503, "status=" + refused.status)
+    } finally {
+      process.env.DSH_INSTRUCTION_MEMORY_ALLOW_UNGUARDED_WRITES = "1"
+    }
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+  }
+}
+
 /**
  * DSH Go / Android: loopback is not a security boundary there — every app on
  * the device shares the namespace, so "reachable from this machine" stops

@@ -7,6 +7,42 @@
 > 1.0.13 起由 CI 经 OIDC Trusted Publishing 发布（首个带 provenance 的版本）。
 > 这些历史 tag **不应回填**——npm 上的版本号已被占用。
 
+## [1.6.6] — 2026-12-02
+
+写门禁恢复对 DSH 0.2.3-alpha.3 的兼容。
+
+alpha.3 的 `HostConnectionService` **移除了 `requestRejection()`**，改为公开
+`admit(req) -> { peer } | { rejection: 401|403|503 }`，并保留了只做来源校验的
+`isTrustedRequest(req)`。插件仍只探测旧 verb，于是在 alpha.3 上 `connectionGate` 一直是
+null：宿主明明已经完成会话鉴权，设置页却只能读，所有写操作（保存、删除、导入、选项）
+一律 503「没有宿主的 connection 会话鉴权门」。
+
+### 修复
+
+- **门禁探测兼容三种契约**（`lib/index.js`）：`requestRejection`（≤0.2.2）、
+  `isTrustedRequest`、`admit`；判断"服务可用"的条件同步放宽。
+- **alpha.3 优先 `isTrustedRequest`**。`admit()` 通过 Cordis 从**调用方 fiber** 解析
+  `this.authentication`，插件未注入 `connection.authentication` 时调用它会抛
+  "cannot get property … without inject"，并让所有请求变成 401。该路由在宿主 webserver
+  层默认 `auth: 'required'`，cookie 已在 `webserver/authorize` 校验，因此这里可用的
+  最强 verb 是来源/宿主信任位；`admit` 保留为后备。
+- **未文档化的 admission 形状一律拒绝**（401），不把意外对象当放行。
+
+### 测试
+
+- `contract-test.mjs` 新增 11 条断言：`admit()` 返回 `{ peer }` 放行；401/403/503
+  透传；`undefined` / `{}` / `{ peer: null }` / `{ status: 200 }` fail-closed；
+  `isTrustedRequest` true 放行、false 403；无 `connection` 服务时写入仍 503。
+- 隔离宿主复测：alpha.3 与 0.2.2-rc.5 各 21/22；唯一失败是既有的
+  `ipv6-loopback-equivalent` 口径（cookie 按 `127.0.0.1` 签发，测试改用 `[::1]`），
+  与插件无关。
+
+### 已知边界
+
+- `isTrustedRequest` 只覆盖 Host/Origin 半边；cookie 依赖宿主把该路由按
+  `auth: 'required'` 处理。若宿主改掉这个默认值，需要在 alpha.3 上重新确认真实的
+  未登录请求仍会被挡在 handler 之前。
+
 ## [1.6.5] — 2026-11-25
 
 第三轮手机适配（1.6.4）的**回归修复**。1.6.4 把八处确认改成了"confirmThen + 重放处理函数"的形态，
