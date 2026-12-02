@@ -39,6 +39,23 @@ process.on('exit', () => {
 await rm(SCRATCH_HOME, { recursive: true, force: true })
 await mkdir(join(SCRATCH_HOME, 'instruction-memory'), { recursive: true })
 
+// Seed the v1 store BEFORE the host is applied. `apply()` starts an async read
+// of memory.json, and writeFile() truncates before it writes: on a slow Windows
+// runner the read landed inside that window, adopted "配置文件为空（0 字节）",
+// and every migration assertion after it failed. Seeding first removes the
+// overlap; a longer timeout would only shrink the race.
+await writeFile(STORE_FILE, JSON.stringify({
+  version: 1,
+  rev: 3,
+  enabled: true,
+  budgetChars: 4000,
+  entries: [
+    { id: 'e1', title: '回答语言', content: '所有回答使用简体中文。', mode: 'always', when: '', priority: 1, enabled: true, updatedAt: 10 },
+    { id: 'e2', title: '代码规范', content: '缩进用两个空格。', mode: 'auto', when: '编写或修改配置文件时', priority: 2, enabled: true, updatedAt: 20 },
+  ],
+  profiles: [{ id: 'p1', name: '职业背景', content: '后端工程师。', enabled: true, updatedAt: 30 }],
+}), 'utf8')
+
 let failures = 0
 const check = (label, ok, detail) => {
   if (!ok) failures += 1
@@ -424,19 +441,7 @@ async function retype(node, predicate, value) {
   return settleAfterDebounce()
 }
 
-/* ---------------- seed a v1 store, then drive the panel ---------------- */
-
-await writeFile(STORE_FILE, JSON.stringify({
-  version: 1,
-  rev: 3,
-  enabled: true,
-  budgetChars: 4000,
-  entries: [
-    { id: 'e1', title: '回答语言', content: '所有回答使用简体中文。', mode: 'always', when: '', priority: 1, enabled: true, updatedAt: 10 },
-    { id: 'e2', title: '代码规范', content: '缩进用两个空格。', mode: 'auto', when: '编写或修改配置文件时', priority: 2, enabled: true, updatedAt: 20 },
-  ],
-  profiles: [{ id: 'p1', name: '职业背景', content: '后端工程师。', enabled: true, updatedAt: 30 }],
-}), 'utf8')
+/* ---------------- drive the panel over the seeded v1 store ---------------- */
 
 let tree = await settle()
 check('panel: renders with the loaded store', hasText(tree, '指令记忆') || hasTextContaining(tree, '指令记忆'), JSON.stringify(texts(tree).slice(0, 6)))
