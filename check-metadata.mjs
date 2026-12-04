@@ -88,6 +88,15 @@ try {
   // judged here, and saying so is better than passing silently.
   tags = null
 }
+// A shallow CI checkout carries NO tags: `git tag --list` then exits 0 and
+// prints nothing, which is indistinguishable from "every section is untagged"
+// unless it is handled explicitly. It was not, so the first run of this guard
+// turned the whole matrix red (1.6.7). "No tags here" answers a different
+// question from "no tags exist" — say so and skip, never fail.
+if (tags !== null && tags.size === 0) {
+  console.log('提示：当前检出没有 git tag（浅克隆），跳过 tag 一致性校验；发布请在完整检出上复核。')
+  tags = null
+}
 const unrevealed = []
 for (let index = 0; index < sections.length; index += 1) {
   const version = sections[index][1]
