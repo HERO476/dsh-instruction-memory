@@ -79,23 +79,34 @@ const versionAtLeast = (value, floor) => {
 }
 const changelog = readFileSync(new URL('./CHANGELOG.md', import.meta.url), 'utf8')
 const sections = [...changelog.matchAll(/^##\s+\[([0-9]+\.[0-9]+\.[0-9]+)\]([^\n]*)$/gm)]
+/**
+ * Tag parity, but only where tags are trustworthy.
+ *
+ * `actions/checkout` is a shallow clone, and a tag-triggered run fetches just
+ * that one tag: `git tag --list` there returns `v1.6.7` and nothing else, so
+ * every historical section looked untagged and the guard turned CI and Publish
+ * red (runs 47321210937 / 47321215014). "No tags in this clone" answers a
+ * different question from "no tags exist" — ask git which clone this is, and
+ * skip the tag half unless the history is complete.
+ */
 let tags = null
+let shallow = true
 try {
-  const listed = execFileSync('git', ['tag', '--list', 'v*'], { encoding: 'utf8' })
-  tags = new Set(listed.split('\n').map((line) => line.trim()).filter((line) => line !== '').map((line) => line.replace(/^v/, '')))
+  shallow = execFileSync('git', ['rev-parse', '--is-shallow-repository'], { encoding: 'utf8' }).trim() === 'true'
 } catch {
-  // No git (installed tarball, CI without history): the tag half cannot be
-  // judged here, and saying so is better than passing silently.
-  tags = null
+  shallow = true // no git at all: the same "cannot answer here"
 }
-// A shallow CI checkout carries NO tags: `git tag --list` then exits 0 and
-// prints nothing, which is indistinguishable from "every section is untagged"
-// unless it is handled explicitly. It was not, so the first run of this guard
-// turned the whole matrix red (1.6.7). "No tags here" answers a different
-// question from "no tags exist" — say so and skip, never fail.
-if (tags !== null && tags.size === 0) {
-  console.log('提示：当前检出没有 git tag（浅克隆），跳过 tag 一致性校验；发布请在完整检出上复核。')
-  tags = null
+if (!shallow) {
+  try {
+    const listed = execFileSync('git', ['tag', '--list', 'v*'], { encoding: 'utf8' })
+    tags = new Set(listed.split('\n').map((line) => line.trim()).filter((line) => line !== '').map((line) => line.replace(/^v/, '')))
+  } catch {
+    tags = null
+  }
+  if (tags !== null && tags.size === 0) tags = null
+}
+if (tags === null) {
+  console.log('提示：当前检出是浅克隆或没有 git（tags 不可信），跳过 tag 一致性校验；发布请在完整检出上复核。')
 }
 const unrevealed = []
 for (let index = 0; index < sections.length; index += 1) {
