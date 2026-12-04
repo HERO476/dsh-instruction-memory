@@ -7,6 +7,41 @@
 > 1.0.13 起由 CI 经 OIDC Trusted Publishing 发布（首个带 provenance 的版本）。
 > 这些历史 tag **不应回填**——npm 上的版本号已被占用。
 
+## [1.6.8] — 2026-12-04
+
+1.6.7 的**补发**：同一批审计修复，加上两条只在 CI 上才暴露的问题，以及一次发布流程的更正。
+
+### 为什么会有 1.6.8
+
+1.6.7 的 tarball 是**本地** `npm publish` 上传的（registry 时间 2026-12-04T11:00:42Z），因此**没有
+provenance** —— 这与"1.0.13 起一律由 CI 经 OIDC Trusted Publishing 发布"的约定不符。而 CI 当时发不出去，
+原因正是下面两条：`check-metadata.mjs` 在浅克隆上把"这个检出没有 tag"误判成"所有版本都没有 tag"，
+在 npm 见到包之前就整条流水线拒了；Windows 上的 `rename` 抖动又让 `contract` 段落在矩阵上红。
+
+1.6.8 是这版代码**经 CI 的首次正式发布**（带 provenance），内容 = 仓库 `main` 与 `v1.6.7` tag 指向的那份。
+
+### 修复（只在 CI 上暴露，产品行为不变）
+
+- **`check-metadata.mjs` 先问 `git rev-parse --is-shallow-repository`**。tag 触发的 `actions/checkout`
+  只取那一个 tag，`git tag --list` 于是只返回 `v1.6.7`，历史小节全部"缺 tag"，CI（run 47321210937）
+  与 Publish（47321215014）都红了。"这个检出拿不到 tag"与"没有 tag"是两个问题：前者打印原因并跳过，
+  后者才失败。
+- **Windows 上 `memory.json` 的换名重试**（`lib/index.js`）。`rename(tmp, target)` 在目标文件被杀软或
+  索引器短暂占用时返回 `EPERM` / `EBUSY`，这不是用户能处理的权限问题；`contract` 的
+  `hand-edited options` 用例因此在 Windows 矩阵上偶发红（run 47321737971）。现在重试四次（约 230 ms）
+  后仍失败才抛出原错误；`ENOENT` 保留原有的"临时文件被外部删除"修复分支。
+
+### 发布流程更正
+
+- `v1.6.7` tag 指向的主干**包含**以上两条修复，而 npm 上的 1.6.7 **不包含**（它是本地那次 publish
+  的产物）。以 1.6.8 为准。
+- 从本版起，tag 一致性校验只在**完整检出**上生效；浅克隆会打印提示并跳过，不再把环境限制当成缺陷。
+
+### 测试
+
+- `node test-all.mjs` → 9/9；`node check-metadata.mjs` 在完整检出与无 tag 的模拟克隆上都通过。
+- CI（run 47322417989，1.6.7 主干）`test` 全矩阵绿，`host-range` 全绿。
+
 ## [1.6.7] — 2026-12-04
 
 第四轮审计（技术评审团三条线：架构 / 应用安全 / 验收）的修复批次。本轮**没有新功能**，只修审计
