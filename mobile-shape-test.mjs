@@ -243,5 +243,34 @@ check('the island ceiling is a positive byte budget', typeof __islandChunkBytes 
   })())
 }
 
+/**
+ * 1.6.7 (B2): the desktop branch must recognise BOTH surfaces the desktop host
+ * presents — `dsh-app://app/` (the renderer protocol) and `http://127.0.0.1:PORT`
+ * (the same profile served over http, which is how the panel is usually
+ * opened). Judging only the protocol left the desktop export message degraded
+ * on the http entry, and nothing in this repo asserted it: before 1.6.7
+ * `grep isDesktopShell|desktopHint *.mjs` matched nothing at all.
+ *
+ * Shape-level, not behavioural: `isDesktopShell` reads the ambient `location`,
+ * and only one import of client.js can own that. A recorded click in a real
+ * Electron window is still the only thing that proves the renderer; this keeps
+ * the JUDGEMENTS from being deleted by a refactor.
+ */
+{
+  const source = readFileSync(clientPath, 'utf8')
+  const start = source.indexOf('function isDesktopShell(')
+  check('the desktop probe exists at all', start !== -1)
+  if (start !== -1) {
+    const body = source.slice(start, start + 1500)
+    check('it still recognises the renderer protocol', body.includes("'dsh-app:'"))
+    check('it also recognises the loopback http entry', body.includes('hostname'))
+    check('and only calls an http entry "desktop" for an Electron agent', body.includes('Electron'))
+    check('the loopback set covers 127.0.0.1 / localhost / [::1]',
+      body.includes('127.0.0.1') && body.includes('localhost') && body.includes("'[::1]'"))
+  }
+  check('the degraded desktop export notice is still wired',
+    source.includes('export.desktopHint') && source.includes('stageExportFallback(text)'))
+}
+
 console.log(failures === 0 ? '\nALL PASS' : '\n' + failures + ' FAILED')
 process.exit(failures === 0 ? 0 : 1)

@@ -1081,6 +1081,62 @@ check('panel: reload keeps the panel alive', hasText(tree, '指令记忆') || ha
     afterInPanel.length === beforeNoDialog.length - 1,
     'before=' + beforeNoDialog.length + ' after=' + afterInPanel.length)
 
+  // C) TWO questions parked in a row must QUEUE, not overwrite (1.6.7 A4), and
+  // the second one must still be confirmable. The firing guard is per-question
+  // id for exactly this reason: a boolean stayed `true` after the first
+  // confirmation and left the next bar disabled forever.
+  // Top the list up first: the cases above have been deleting from it, and the
+  // queue needs two live rows to park two questions against. Created THROUGH
+  // the panel (not the route) so they land in the set the list is showing.
+  for (let index = 0; index < 2; index += 1) {
+    tree = await click(tree, '＋ 新增指令')
+    tree = await type(tree, (el) => el.type === 'input' && el.props.maxLength === 120, 'QUEUE-' + index)
+    tree = await type(tree, (el) => el.type === 'textarea' && el.props.maxLength === 6000, 'queue probe ' + index)
+    tree = await click(tree, '保存')
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    tree = await settle()
+  }
+  const queuedBefore = await entriesNow()
+  const deleteButtons = (node) => walk(node).filter((el) => el.type === 'button'
+    && typeof el.props['aria-label'] === 'string'
+    && el.props['aria-label'].startsWith('删除指令'))
+  const pair = deleteButtons(tree)
+  check('queue: at least two rows expose delete buttons', pair.length >= 2, String(pair.length))
+  if (pair.length >= 2) {
+    pair[0].props.onClick({ target: {}, preventDefault() {} })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    tree = await settle()
+    const afterFirstPark = deleteButtons(tree)
+    if (afterFirstPark.length >= 2) {
+      afterFirstPark[1].props.onClick({ target: {}, preventDefault() {} })
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    tree = await settle()
+    const oneBar = buttons(tree, '确认')
+    check('queue: two parked questions still render exactly one bar', oneBar.length === 1, String(oneBar.length))
+    if (oneBar.length === 1) {
+      oneBar[0].props.onClick({ target: {}, preventDefault() {} })
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      tree = await settle()
+    }
+    const afterFirstYes = await entriesNow()
+    check('queue: the first confirmation runs exactly one delete',
+      afterFirstYes.length === queuedBefore.length - 1,
+      'before=' + queuedBefore.length + ' after=' + afterFirstYes.length)
+    const secondBar = buttons(tree, '确认')
+    check('queue: the second question survives the first confirmation', secondBar.length === 1,
+      String(secondBar.length))
+    if (secondBar.length === 1) {
+      secondBar[0].props.onClick({ target: {}, preventDefault() {} })
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      tree = await settle()
+    }
+    const afterSecondYes = await entriesNow()
+    check('queue: the second confirmation runs the second delete (a boolean guard would lock it out)',
+      afterSecondYes.length === queuedBefore.length - 2,
+      'before=' + queuedBefore.length + ' after=' + afterSecondYes.length)
+  }
+
   globalThis.window.confirm = savedConfirm
 }
 

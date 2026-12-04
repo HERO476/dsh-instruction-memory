@@ -3688,15 +3688,48 @@ const callOn = async (handler, payload) => {
         res.status === 401, "status=" + res.status)
     }
 
+    // 1.6.7 (A2): the trust verb proves the SOURCE only — the host's own source
+    // says it "never establishes identity". It must let the panel LOAD (reads)
+    // and must never authorise a mutation: a same-user process that sends
+    // `Host: 127.0.0.1:PORT` passes exactly the same check.
     const trusted = await mountWithHome(home, { connection: { isTrustedRequest: () => true } })
+    const trustedState = await callOn(trusted, { method: "state" })
+    check("alpha.3 fence: isTrustedRequest() true still serves a read (the panel must load)",
+      trustedState.status === 200, "status=" + trustedState.status)
     const trustedSave = await callOn(trusted, { method: "save-entry", args: { entry } })
-    check("alpha.3 fence: isTrustedRequest() true admits a write",
-      trustedSave.status === 200 && trustedSave.json.ok === true,
-      "status=" + trustedSave.status + " ok=" + trustedSave.json.ok)
+    check("alpha.3 fence: isTrustedRequest() true does NOT admit a write (503, trust-only tier)",
+      trustedSave.status === 503, "status=" + trustedSave.status)
     const untrusted = await mountWithHome(home, { connection: { isTrustedRequest: () => false } })
     const untrustedState = await callOn(untrusted, { method: "state" })
     check("alpha.3 fence: isTrustedRequest() false is refused (403)",
       untrustedState.status === 403, "status=" + untrustedState.status)
+
+    // 1.6.7 (A1): a THROWING verb must not decide the whole request. 1.6.6 let
+    // the first verb that existed answer alone, and the caller normalised a
+    // throw to 401 — so a host that exposed `requestRejection` (which may
+    // internally call `admit()`, and `admit()` throws on a fiber that did not
+    // inject `connection.authentication`) answered 401 to READS too, and the
+    // settings page never mounted.
+    const throwing = await mountWithHome(home, {
+      connection: {
+        requestRejection: () => { throw new Error("cannot get property 'authentication' without inject") },
+        admit: () => ({ peer: { id: "peer-2" } }),
+      },
+    })
+    const afterThrow = await callOn(throwing, { method: "state" })
+    check("1.6.7: a throwing requestRejection falls through to admit() (the read stays 200)",
+      afterThrow.status === 200, "status=" + afterThrow.status)
+
+    const allThrow = await mountWithHome(home, {
+      connection: {
+        requestRejection: () => { throw new Error("boom-1") },
+        admit: () => { throw new Error("boom-2") },
+        isTrustedRequest: () => { throw new Error("boom-3") },
+      },
+    })
+    const allThrew = await callOn(allThrow, { method: "state" })
+    check("1.6.7: every verb throwing is still a refusal (401), never a crash or an admit",
+      allThrew.status === 401, "status=" + allThrew.status)
 
     // The gate must be the CAUSE, not a coincidence: with no connection service
     // and no opt-in the same write is still refused (503).

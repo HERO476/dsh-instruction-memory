@@ -229,15 +229,34 @@ check('guard-get405', 'plain GET rejected with 405', getPlain.status === 405, `s
 const bogus = await call('bogus-method', null)
 check('bogus-method', 'unknown method returns ok:false envelope without crash',
   bogus.status === 200 && bogus.json?.ok === false, `status=${bogus.status}`)
-// Host header as a bare IPv6 loopback with a MATCHING v6 Origin: the 1.0.16
-// fix must accept the bracketed text instead of slicing it at the last colon.
-// The TCP connection still arrives over 127.0.0.1 here — this checks the
-// guard's address logic; the true ::1-bound end-to-end case is run separately.
+// 1.6.7 (A6): this case cannot test the plugin's OWN Origin verdict on a host
+// that has a `connection` service. The fence runs FIRST (`rejectUntrustedCaller`
+// is the handler's first line), and the session cookie is issued for the
+// `127.0.0.1` authority — so a request that presents `Host: [::1]:PORT` is
+// refused by the HOST with 401 before `requestOriginVerdict` is ever reached.
+// Asserting 200 here kept the matrix permanently red on both rc.5 and alpha.3,
+// and a red that never turns green trains readers to ignore red.
+//
+// Assert what the stack actually guarantees: the cross-authority request is
+// refused. The 1.0.16 bracketed-address logic still needs a fence-less profile
+// to be exercised end to end — that is `route-guard-test.mjs`'s job.
 const v6 = await call('state', null, {
   headers: { host: '[::1]:' + u.port, origin: 'http://[::1]:' + u.port },
 })
-check('ipv6-loopback-equivalent', 'Host+Origin [::1] accepted as loopback pair (1.0.16 fix)',
-  v6.status === 200 && v6.json?.ok === true, `status=${v6.status} body=${v6.text.slice(0, 100)}`)
+check('ipv6-loopback-authority-mismatch',
+  'Host [::1] with a 127.0.0.1-issued cookie is refused (session bound to the authority)',
+  v6.status === 401 || v6.status === 403, `status=${v6.status} body=${v6.text.slice(0, 100)}`)
+// The same shape on `localhost`: the cookie name is derived from the authority,
+// so `localhost:PORT` and `127.0.0.1:PORT` are different sessions even though
+// both are loopback. This is the网页端 W1 finding, now asserted instead of
+// documented only.
+const localhost = await call('state', null, {
+  headers: { host: 'localhost:' + u.port, origin: 'http://localhost:' + u.port },
+})
+check('localhost-loopback-authority-mismatch',
+  'Host localhost with a 127.0.0.1-issued cookie is refused (same W1 rule as [::1])',
+  localhost.status === 401 || localhost.status === 403,
+  `status=${localhost.status} body=${localhost.text.slice(0, 100)}`)
 // A v6 Host paired with a v4 Origin are different origins even though both
 // are loopback: accepting them would be a DNS-rebinding-class hole.
 const v6mix = await call('state', null, {

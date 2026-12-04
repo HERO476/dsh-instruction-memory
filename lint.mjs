@@ -108,6 +108,35 @@ function confirmGuardViolations(source) {
   let at = source.indexOf(marker)
   while (at !== -1) {
     const line = source.slice(0, at).split('\n').length
+    // A call quoted inside a comment is documentation, not code. The comment
+    // directly above the definition quotes the forbidden shape on purpose, and
+    // a scan that cannot tell them apart would flag its own explanation.
+    const lineStart = source.lastIndexOf('\n', at) + 1
+    const before = source.slice(lineStart, at)
+    if (/^\s*(\*|\/\/)/.test(before) || before.indexOf('//') !== -1) {
+      at = source.indexOf(marker, at + 1)
+      continue
+    }
+    /**
+     * 1.6.7 (A3): `confirmThen` has NO return value, so reading it as a boolean
+     * is always a mistake — and reading it as one is exactly how the 1.6.4 P0
+     * shipped ("click delete → confirm → nothing happens"). The old rule only
+     * looked at what was passed IN; this one looks at where the call SITS.
+     *
+     * Forbidden positions: `if (...)` / `while (...)` / `switch (...)` head,
+     * `return`, a ternary's `?`, `&&` / `||` / `!`, and a plain assignment
+     * (`=`, not the `=>`/`==`/`!=` family). A call passed as a callback
+     * argument is not flagged — that shape still runs the guard.
+     */
+    const lead = source.slice(Math.max(0, at - 160), at).replace(/\s+$/, '')
+    const consumed = lead !== '' && (
+      /(^|[^\w$])(if|while|switch)\s*\($/.test(lead)
+      || /return$/.test(lead)
+      || /\?$/.test(lead)
+      || /(&&|\|\|)$/.test(lead)
+      || /!$/.test(lead)
+      || /(^|[^=!<>+\-*/%&|^])=$/.test(lead)
+    )
     let depth = 0
     let end = -1
     for (let i = at + marker.length - 1; i < source.length; i += 1) {
@@ -123,6 +152,8 @@ function confirmGuardViolations(source) {
     }
     if (end === -1) {
       out.push({ line, reason: 'unbalanced confirmThen( call' })
+    } else if (consumed) {
+      out.push({ line, reason: 'confirmThen() has no return value — call it as a statement, then `return`' })
     } else if (/send\s*\(/.test(source.slice(at, end))) {
       out.push({ line, reason: 'the action (send) lives inside the replay closure — put it after the guard' })
     }
