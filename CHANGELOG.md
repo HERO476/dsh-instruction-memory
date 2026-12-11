@@ -7,6 +7,70 @@
 > 1.0.13 起由 CI 经 OIDC Trusted Publishing 发布（首个带 provenance 的版本）。
 > 这些历史 tag **不应回填**——npm 上的版本号已被占用。
 
+## [1.6.9] — 2026-12-11
+
+第四轮审计的**复查批次**。2026-12-11 在桌面端（Electron 0.2.2-rc.5，`dsh-app://app/`）与网页端
+（`http://127.0.0.1:6272/`）两个承载上重新验了 1.6.6 / 1.6.7 / 1.6.8，并把 `0.2.3-alpha.3` 的
+`client-connection` 与 `host-webserver` **真包拉下来读了实现**（不再靠推断）。结果推翻了自己前两版
+的两个论断。
+
+### 修复
+
+- **trust-only 档按"宿主是否签发 peer"判定，不再是"一律封写"**（`lib/index.js`
+  `rejectUntrustedCaller` / `handler` / `handleEventStream`）。1.6.7 在只暴露 `isTrustedRequest` 的
+  宿主上拒绝**所有写**，理由写的是"该 verb 不建立身份"。读过宿主源码后这条站不住：
+  `dsh-host-webserver.authorize()` 在 handler **之前**执行，
+  `authPolicy(auth) { return ... : auth ?? "required" }` 默认 `required`，
+  `if (policy === "required" && admission.peer === void 0) deny 503`，然后才
+  `responder.handler(req, res, admission.peer)`。插件注册路由时不传 `auth`，所以策略就是
+  `required`，**能到达 handler 的请求必定已由宿主验过 cookie，peer 就是凭据**（connection 自己的
+  路由也是这么写的：`async (req, res, peer) => { if (peer === void 0) return }`）。
+  于是：**有 peer → 完整授权（可写）**；**无 peer → 整条路由 503，读写都关**（这才是
+  `auth: "anonymous"` 该有的待遇，因为此时连"谁在调用"都没建立，而一次读就能拿走全量
+  store）。1.6.7 的做法使 alpha.3 用户"能看不能改"，是真缺陷，不是安全收益。
+- **待确认条队列无界（1.6.7 引入的回归，`lib/client.js`）**。1.6.7 把单槽改成队列解决"第二条
+  覆盖第一条"，但没有上限。在 `confirm` 不可信的端（Android WebView，或桌面壳抑制了对话框），
+  每点一次破坏性操作就追加一条问题及其 action 闭包；确认条只显示队首，用户看到一个、实际排着
+  N 个，得点 N 次才清空，闭包还各自钉住一份条目/File 引用。现在上限 4 条，超出**拒绝并说明
+  原因**而不是静默丢弃——静默丢弃正是这套守卫存在的理由。
+
+### 推翻自己前两版的论断（附证据）
+
+- **1.6.6 说"`admit()` 在未 inject `connection.authentication` 的 fiber 上会抛
+  `cannot get property ... without inject`"——错。** alpha.3 的
+  `HostConnectionService` 在构造函数里就把它取好了：
+  `this.authentication = ctx["connection.authentication"]`（第 371 行），而
+  `new HostConnectionService(connectionCtx, ...)` 建在
+  `ctx.inject(["connection.authentication"], ...)` 的回调里。`admit()` 访问的是这个普通字段，
+  不会因为**调用方** fiber 没 inject 而抛。结论：alpha.3 上插件调 `admit()` 是可行的，
+  trust-only 档在正常部署里根本不该触发——它现在只剩"`admit` 真的抛错或不存在"这一种触发条件。
+- **1.6.7 的"trust-only 一律封写"——过度保守，见上**。
+- **上一轮报告说 B2"本机 GUI 从 `http://127.0.0.1:PORT` 打开 → 桌面分支不启用 → 坏"——错。**
+  那个 http 入口是**网页端**，走浏览器分支才是正确行为；桌面端是 `dsh-app://app/`。实测 `/ui`
+  与 `/app` 都是 404，SPA 只挂根路径，两端 `apiEndpoint` 解析都正确（新增
+  `dsh-memory-verification/scripts/two-surface-probe.mjs` 固定这条）。
+- **`isDesktopShell` 的 `loopback + Electron` 分支永不触发**。`dsh-app://app/` 的 hostname 是
+  `app`，不满足 loopback；网页端 UA 不含 `Electron`。它是无害的防御性死代码，但说它"修好了 B2"
+  并不成立——B2 本来就不是缺陷。
+
+### 本轮核实为正常（实测，非推断）
+
+- 写门在 6272 上有效：匿名 `state` / `save-entry` → 401；伪造 `Origin` + `Sec-Fetch-Site` → 仍 401。
+- 端口 6771→6272 不影响桌面端：壳的 `hostUrl = await host.start()` 动态取，无硬编码。
+- `dsh-app` 注册了 `standard + secure + supportFetchAPI + stream`，桌面端 SSE 可行性成立。
+- `will-download` 只接管 `#dsh-download=`，插件的 `blob:` 导出走 Chromium 默认下载；插件
+  "无法确认落地、给面板内 JSON"的文案是诚实的。
+- `0.2.3-alpha.3` 的 verb 形状实测：`requestRejection` **0 次**、`isTrustedRequest` 3 次、
+  `admit(` 1 次——与 1.6.6 的描述一致（除了它对 admit 是否抛错的解释）。
+
+### 仍然未修（需要真机/真窗口，不要当已修）
+
+- **桌面渲染进程端到端**：删除→确定→条目 −1、导出落地、SSE 走 `dsh-app://`，三项都只有静态可行性。
+- **`0.2.3-alpha.3` 实机未跑**：本轮的 alpha.3 结论来自**真包源码**，不是运行中的宿主。要坐实
+  "alpha.3 可写"，仍需要在那个宿主上起一次真实保存。
+- **`memory.json` 自 2026-11-19 未变**：无法区分"用户没编辑"与"写入路径有问题"，需要一次真实
+  保存来分辨。
+
 ## [1.6.8] — 2026-12-04
 
 1.6.7 的**补发**：同一批审计修复，加上两条只在 CI 上才暴露的问题，以及一次发布流程的更正。

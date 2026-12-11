@@ -1137,6 +1137,61 @@ check('panel: reload keeps the panel alive', hasText(tree, '指令记忆') || ha
       'before=' + queuedBefore.length + ' after=' + afterSecondYes.length)
   }
 
+  // D) The queue must be BOUNDED (1.6.9). 1.6.7 made it a queue so a second
+  // question could not overwrite the first; it left it unbounded, so on a
+  // surface with no trusted dialog every click appended another question while
+  // the bar showed only the head. Past the ceiling the question is REFUSED with
+  // a visible message — never silently dropped, which is the no-op this whole
+  // guard exists to prevent.
+  {
+    // Start from an empty queue so the count is unambiguous.
+    const drain = buttons(tree, '取消')
+    for (const bar of drain) { bar.props.onClick({ target: {}, preventDefault() {} }) }
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    tree = await settle()
+
+    for (let index = 0; index < 5; index += 1) {
+      tree = await click(tree, '＋ 新增指令')
+      tree = await type(tree, (el) => el.type === 'input' && el.props.maxLength === 120, 'CAP-' + index)
+      tree = await type(tree, (el) => el.type === 'textarea' && el.props.maxLength === 6000, 'cap probe ' + index)
+      tree = await click(tree, '保存')
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      tree = await settle()
+    }
+    const beforeCap = await entriesNow()
+    const rows = deleteButtons(tree)
+    check('queue cap: five rows are available to park questions against', rows.length >= 5, String(rows.length))
+    if (rows.length >= 5) {
+      // Park the first four (each click re-reads the tree, because parking a
+      // bar re-renders the list).
+      for (let index = 0; index < 4; index += 1) {
+        const current = deleteButtons(tree)
+        if (current.length === 0) break
+        current[0].props.onClick({ target: {}, preventDefault() {} })
+        await new Promise((resolve) => setTimeout(resolve, 120))
+        tree = await settle()
+      }
+      const barNow = buttons(tree, '确认')
+      check('queue cap: four parked questions still render one bar', barNow.length === 1, String(barNow.length))
+
+      // The fifth click must be refused, and say so.
+      const fifth = deleteButtons(tree)
+      if (fifth.length > 0) {
+        fifth[0].props.onClick({ target: {}, preventDefault() {} })
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        tree = await settle()
+      }
+      const fullNotice = texts(tree).some((line) => line.includes('请先处理上一条'))
+      check('queue cap: the fifth question is refused with a visible message', fullNotice,
+        texts(tree).slice(0, 6).join(' | '))
+      // Nothing was executed and nothing was lost: the store is untouched.
+      const afterCap = await entriesNow()
+      check('queue cap: refusing a question executes no action',
+        afterCap.length === beforeCap.length,
+        'before=' + beforeCap.length + ' after=' + afterCap.length)
+    }
+  }
+
   globalThis.window.confirm = savedConfirm
 }
 

@@ -129,10 +129,17 @@ function makeResponse() {
   }
 }
 
-async function rawRoute(handler, rawBody, headers) {
+/**
+ * `peer` is the THIRD argument `dsh-host-webserver` passes to a route handler
+ * (`responder.handler(req, res, admission.peer)`) after `authorize()` has
+ * settled the route's auth policy. 1.6.9 keys the trust-only tier on it, so the
+ * double has to be able to present one — and to withhold it, which is what a
+ * route registered with `auth: "anonymous"` looks like from inside the plugin.
+ */
+async function rawRoute(handler, rawBody, headers, peer) {
   const req = makeRequest(rawBody, headers)
   const res = makeResponse()
-  handler(req, res)
+  handler(req, res, peer)
   req.fire()
   // Poll for up to 15s of WALL TIME: a loaded runner can stall a route that
   // does a real disk write (lock, two backup copies, rename, history
@@ -3547,8 +3554,8 @@ async function mountWithHome (home, { connection } = {}) {
 }
 
 /** Like callRoute, but keeps the status code: the fence checks need both. */
-const callOn = async (handler, payload) => {
-  const out = await rawRoute(handler, JSON.stringify(payload))
+const callOn = async (handler, payload, peer) => {
+  const out = await rawRoute(handler, JSON.stringify(payload), undefined, peer)
   let json = null
   try { json = JSON.parse(out.body) } catch { /* non-JSON refusal */ }
   return { status: out.status, json }
@@ -3692,16 +3699,41 @@ const callOn = async (handler, payload) => {
     // says it "never establishes identity". It must let the panel LOAD (reads)
     // and must never authorise a mutation: a same-user process that sends
     // `Host: 127.0.0.1:PORT` passes exactly the same check.
+    // 1.6.9: the trust-only tier turns on whether the HOST attested a peer.
+    // `dsh-host-webserver.authorize()` runs before the handler with
+    // `authPolicy(auth) { return ... : auth ?? "required" }` and refuses
+    // `policy === "required" && admission.peer === void 0`, then calls
+    // `handler(req, res, admission.peer)`. This plugin registers without an
+    // `auth` option, so a request that reaches the handler on alpha.3 has
+    // ALREADY had its cookie checked, and the peer is the proof. 1.6.7 ignored
+    // it and refused every write there — making the plugin read-only on alpha.3
+    // for no safety gain.
+    const ATTESTED = { id: "peer-attested" }
     const trusted = await mountWithHome(home, { connection: { isTrustedRequest: () => true } })
-    const trustedState = await callOn(trusted, { method: "state" })
-    check("alpha.3 fence: isTrustedRequest() true still serves a read (the panel must load)",
+    const trustedState = await callOn(trusted, { method: "state" }, ATTESTED)
+    check("alpha.3 fence: an attested peer serves a read",
       trustedState.status === 200, "status=" + trustedState.status)
-    const trustedSave = await callOn(trusted, { method: "save-entry", args: { entry } })
-    check("alpha.3 fence: isTrustedRequest() true does NOT admit a write (503, trust-only tier)",
-      trustedSave.status === 503, "status=" + trustedSave.status)
+    const trustedSave = await callOn(trusted, { method: "save-entry", args: { entry } }, ATTESTED)
+    check("1.6.9: isTrustedRequest() true WITH a host-attested peer admits a write (the host checked the cookie)",
+      trustedSave.status === 200 && trustedSave.json !== null && trustedSave.json.ok === true,
+      "status=" + trustedSave.status)
+
+    // The same fence with NO peer is what `auth: "anonymous"` looks like from
+    // inside the plugin: nothing established identity, so the whole route fails
+    // closed — reads included, because a read here can dump the entire store.
+    const anonymousState = await callOn(trusted, { method: "state" })
+    check("1.6.9: isTrustedRequest() true with NO peer closes the whole route (503, reads included)",
+      anonymousState.status === 503, "status=" + anonymousState.status)
+    const anonymousSave = await callOn(trusted, { method: "save-entry", args: { entry } })
+    check("1.6.9: isTrustedRequest() true with NO peer refuses a write (503)",
+      anonymousSave.status === 503, "status=" + anonymousSave.status)
+    const anonymousExport = await callOn(trusted, { method: "export-data" })
+    check("1.6.9: no-peer also refuses export-data (the full store was the incremental read exposure)",
+      anonymousExport.status === 503, "status=" + anonymousExport.status)
+
     const untrusted = await mountWithHome(home, { connection: { isTrustedRequest: () => false } })
-    const untrustedState = await callOn(untrusted, { method: "state" })
-    check("alpha.3 fence: isTrustedRequest() false is refused (403)",
+    const untrustedState = await callOn(untrusted, { method: "state" }, ATTESTED)
+    check("alpha.3 fence: isTrustedRequest() false is refused (403), even with a peer",
       untrustedState.status === 403, "status=" + untrustedState.status)
 
     // 1.6.7 (A1): a THROWING verb must not decide the whole request. 1.6.6 let
