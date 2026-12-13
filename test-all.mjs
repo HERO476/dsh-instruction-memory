@@ -29,6 +29,7 @@ const SECTIONS = [
   ['feedback', 'feedback-test.mjs'],
   ['ui', 'ui-test.mjs'],
   ['mobile-shape', 'mobile-shape-test.mjs'],
+  ['theme-token', 'theme-token-test.mjs'],
 ]
 
 const results = []

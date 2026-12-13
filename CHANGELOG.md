@@ -7,6 +7,75 @@
 > 1.0.13 起由 CI 经 OIDC Trusted Publishing 发布（首个带 provenance 的版本）。
 > 这些历史 tag **不应回填**——npm 上的版本号已被占用。
 
+## [1.7.1] — 2026-12-13
+
+**可读性修补：深色主题下的"白色按钮看不见字"**。未发布（本地修补，未打 tag、未上 npm）。
+这不是对比度偏低，而是前景和底色成了同一个颜色：设置页在深色主题下实测主按钮 1.05:1、
+确认面板文字 1.03:1、主按钮 hover 1.00:1。
+
+### 症状（桌面端 0.3.0-rc.1，深色主题）
+
+- 「反馈」按钮是一个纯白圆角块，标签看不见。
+- 配置集切换、确认/取消、标签筛选的选中态同样白底白字。
+- `.im-confirm` 面板在深色主题下是浅灰底 + 近白字。
+- 浅色主题也不是无懈可击：主按钮 hover 时背景被 `.im-btn:hover` 顶成浅灰，标签仍是白色。
+
+### 根因
+
+两处都不是笔误，单看 diff 看不出来：
+
+1. `--dsw-alias-brand-primary` 是主题的**对比面**（浅色主题 `#0f1115`，深色主题近白），不是品牌蓝。
+   `.im-btn-primary` 把它当底色又硬编码 `color:#fff`，深色主题下前景与底色同色。
+   正确的前景是配对 token `--dsw-alias-label-primary-foreground`，它随主题翻转。
+2. `.im-confirm` 用的是 `--dsw-alias-bg-l2`——DSH 主题从未定义这个名字（真名 `--dsw-alias-bg-layer-2`），
+   于是 `var()` 永远走浅灰回退，而深色主题的近白标签继承下来压在上面。
+   另有 `--dsw-alias-state-warn-bg` 同样不存在，一直是死回退。
+
+### 修复（仅 `lib/client.js` 的样式表）
+
+- 主按钮、选中态标签的前景 → `var(--dsw-alias-label-primary-foreground, …)`。
+- 补 `.im-btn-primary:hover:not(:disabled)` 自带前景与背景：`.im-btn:hover` 特异性更高，
+  原来会把它顶成浅灰底 + 白字。
+- `--dsw-alias-bg-l2` → `--dsw-alias-bg-layer-2`。
+- 删掉两个不存在的 token，警告底改用
+  `color-mix(in srgb, var(--dsw-alias-state-warn-primary) N%, transparent)`，两种主题下都随主题走。
+- 警告条正文 → `--dsw-alias-label-primary`（12px 文字不再落在 ~2.8:1）；
+  高危/已暂停小标签 → `--dsw-alias-state-warn-label`。
+- chip 关闭按钮的硬编码 `rgba(0,0,0,.08)` hover → `--dsw-alias-interactive-bg-hover`。
+
+### 测试
+
+- 新增 `theme-token-test.mjs`（已挂进 `test-all.mjs` 的 `theme-token` 段），静态解析样式表并断言：
+  ① 引用的每个 `--dsw-*` 都在主题 token 名单内，且能与本机已安装的 `dsh-client-ui-theme` 交叉校验；
+  ② 任何承载文字的 brand-primary 面必须配 `label-primary-foreground`；
+  ③ 全文不得出现字面白色前景；
+  ④ 主按钮必须自带 hover 的前景与背景；
+  ⑤ 字面浅色背景必须配主题色文本。
+  这五条正对本次两个根因——换成别的写法同样会红。
+- `node test-all.mjs` → 10/10 段全绿。
+
+### 验证（实测，数据非估算）
+
+按 DSH 主题包的真实 token（`body` 与 `body[data-ds-dark-theme]` 两套）在浏览器里渲染面板，
+取计算样式算 WCAG 对比度：
+
+| 元素 | 深色：修前 | 深色：修后 | 浅色：修后 |
+|---|---|---|---|
+| 主按钮 | 1.05 白/白 | 18.08 | 18.9 |
+| 选中态标签 | 1.05 白/白 | 18.08 | 18.9 |
+| 确认面板文字 | 1.03 | 13.34 | 18.9 |
+| 主按钮 hover | 1.00（浅色） | — | ≥8 |
+
+- client bundle 由 host 每次请求从磁盘读取（`dsh-client-modules` 的 `fetchBundle` 每次都 `readFileSync`），
+  所以设置页刷新即生效，无需重启 DSH。
+- 桌面 profile 通过 junction 指向本仓库，改动直接进入运行实例。
+
+### 仍未覆盖
+
+- 11px 的警告小标签在浅色主题下是 2.8:1：那正是 DSH 官方 `--dsw-alias-state-warn-label` 的色值，
+  这里不自造更深的颜色去覆盖官方 token。
+- 真实窗口里的逐屏复核需要在桌面端点开设置页刷新后由人眼确认；本节的数据来自同一套 token 的浏览器渲染。
+
 ## [1.7.0] — 2026-12-13
 
 **DSH 0.3.0 兼容版本**。2026-12-12 桌面端升级到 `0.3.0-rc.1` 后，本插件在**桌面端与网页端两侧都彻底不加载**——
