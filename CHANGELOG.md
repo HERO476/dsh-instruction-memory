@@ -7,6 +7,85 @@
 > 1.0.13 起由 CI 经 OIDC Trusted Publishing 发布（首个带 provenance 的版本）。
 > 这些历史 tag **不应回填**——npm 上的版本号已被占用。
 
+## [1.7.0] — 2026-12-13
+
+**DSH 0.3.0 兼容版本**。2026-12-12 桌面端升级到 `0.3.0-rc.1` 后，本插件在**桌面端与网页端两侧都彻底不加载**——
+不是功能退化，而是整包从未挂载。本节记录的是实测证据、根因和一行区间修复；不是推测。
+
+### 症状（0.3.0-rc.1 实测，桌面 profile）
+
+- `plugin_manager list_bundles` 对 `dsh-instruction-memory@1.6.9` 返回
+  `error.code = "incompatible-version"`，`rows` 为空数组，`runtimeVersion = 0.3.0-rc.1`。
+- `cordis_inspect` 的 loader 目录（295 项）里**没有任何** `instruction-memory` 条目；
+  `listConfigs name=dsh-instruction-memory` 与 `entry=instruction-memory` 均返回 unknown entry。
+- `GET http://127.0.0.1:12264/instruction-memory/api?method=state` → **404**（`webServer.register`
+  根本没执行）。
+- 设置页 `settings.section` 的 occupant 列表里没有本插件（只有 account/general/models/… 与其它第三方）。
+- 后果：记忆不注入、设置页消失、"指令记忆"整块不存在。`memory.json` 仍完好（rev 7、8 条 + 1 条形象），
+  只是没有读者。
+
+### 根因
+
+`dsh-app-boot` 的门禁读**顶层 `engines.dsh`，否则 `peerDependencies`**，两者都是 `includePrerelease: true`。
+1.6.9 的窗口是 `… || >=0.2.0-0 <0.3.0-0`——上界正好把 `0.3.0-rc.1` 挡在外面（semver 里
+`0.3.0-0 < 0.3.0-rc.1`，所以 `<0.3.0-0` 排除整个 0.3.0 元组）。0.3.0 是新的 minor，按 `RANGE_TAIL`
+的既有承诺"新 minor 必须显式加一行"，它没有被加，于是被当成不兼容。
+
+### 修复
+
+- `host-range-test.mjs`：`COVERED_LINES` 新增 `{ floor: '0.3.0-0', below: '0.4.0-0' }`；
+  `MUST_PASS` 增加 `0.3.0-0 / 0.3.0-alpha.0 / 0.3.0-rc.1 / 0.3.0`，`MUST_FAIL` 移除 `0.3.0`
+  与 `0.3.0-rc.1`（`0.4.0` 仍必须被拒）。
+- `package.json`：`dsh.engines.dsh` 与 `peerDependencies["@deepseek-ai/dsh-system-prompt"]`
+  同步为生成值，末段追加 `>=0.3.0-0 <0.4.0-0`；版本 1.6.9 → 1.7.0。
+
+### 接口核对（0.3.0-rc.1 现场读取，不是按记忆推断）
+
+插件用到的三个宿主面在 0.3.0-rc.1 上仍然存在，形态未变：
+
+- `systemPrompt.section(section)` 仍在；`SECTION_ORDER 950` 仍空（`section-order-test` 对
+  asar 0.3.0-rc.1 的三条断言全绿）。
+- `webServer.register({ kind: 'prefix', path, handler })` —— `WebRoute = { kind, path, handler, auth? }`，
+  `WebRouteKind = 'exact' | 'prefix'`，与插件一致。
+- `connection.admit(req): { peer } | { rejection: 401|403|503 }` —— 插件 `connectionGateVerdict`
+  的第 2 档正是这个契约；0.3.0-rc.1 **不提供** `requestRejection` / `isTrustedRequest`，因此实际走
+  `admit`。注意 0.3.0 的 `admit` 返回 `rejection` 是**数字状态码**（旧档位里也有 verb 直接返回状态码），
+  插件的 `'rejection' in admission` 分支按原值透传，行为一致。
+
+### 仍未验证（不要当成已修）
+
+- **桌面壳的写入**：1.6.9 已记录 `dsh-app://` 转发会删掉 `Origin` 与 `Sec-Fetch-Site`，因此
+  `ALLOW_UNGUARDED_WRITES=1` 在桌面端无效。0.3.0-rc.1 上这条只能靠 `connection.admit` 的 cookie
+  判定来通过——**本版没有在能加载的状态下真跑一次保存**，需要在 0.3.0-rc.1 桌面窗口里点一次保存才算坐实。
+- **独立网页端**：`~/.dsh/profiles/web` 是只有 `@deepseek-ai/dsh-base` + `@deepseek-ai/dsh-web-app`
+  的最小 profile，本插件**没装**。网页端的 12264 入口是桌面进程自己的 web server，与桌面端同进程，
+  所以两侧受同一个门禁影响。
+- 同批被 0.3.0-rc.1 门禁挡住的一共 13 个 bundle，已全部处理（`dsh-memory-verification/scripts/compat-scan.mjs`
+  可离线复算）：
+  - **本地源码改区间（2 个）**：本插件；`D:\Users\34332\AI\dsh-sidecard-ask`（3.0.4，`engines.dsh` 追加
+    `>=0.3.0-0 <0.4.0-0`，`test/verify.mjs` 的固定串断言同步更新，测试 89/0 + 1600/0 + 479/0 + locale 同步）。
+  - **安装副本走版本豁免（11 个）**：`dshmarket@1.88.0`、`dsh-pdf-edit@0.4.5`、`dsh-office-tools@1.0.9`、
+    `dsh-our-free-model@2.1.0`、`dsh-plugin-wallpaper-engine@1.5.3`、`@michengai/dsh-agency-agents@1.4.5`、
+    `@michengai/dsh-skills-manager@1.5.9`、`@michengai/dsh-automation@1.1.5`、
+    `@ebony-vinyl/dsh-our-free-model@2.8.5`、`dsh-cost-meter@1.9.110`、`dsh-mnemon@0.5.65`。
+    写进 profile 的 `compatibility.json`（`plugin_manager list_version_exemptions` 可查、可撤）。
+    走豁免而不是升级，是因为桌面端的 `resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs`
+    在这台机器上不存在，`plugin_manager` 的安装/升级一律 `MODULE_NOT_FOUND`；豁免路径不需要 pnpm。
+  - **上游已适配、可择机升级（不阻塞）**：`@michengai/dsh-agency-agents@1.4.7`、`skills-manager@1.5.11`、
+    `automation@1.1.7`、`dsh-cost-meter@1.9.111`、`dsh-mnemon@0.5.67`、`dshmarket@1.88.1`、
+    `@ebony-vinyl/dsh-our-free-model@3.1.0` 的声明已覆盖 0.3.x；`dsh-pdf-edit`、`dsh-office-tools`、
+    `dsh-plugin-wallpaper-engine`、`dsh-our-free-model` 仍是旧声明（npm 上也没有新版）。
+  - **导入面已核对**：11 个被豁免包 + 2 个本地包的源码没有 import 任何 0.3.0 移除的 `@deepseek-ai/*` 包
+    （`compat-api-scan.mjs`，对照宿主 asar 里的 390 个包名），所以"豁免后能加载"不是纯粹赌版本号；
+    但**未做运行时行为验证**——这条只有重启后逐个开关一遍才算数。
+
+### 测试
+
+- `node host-range-test.mjs` → ALL PASS（含 `range admits 0.3.0-rc.1`、`range rejects 0.4.0`）。
+- `node test-all.mjs` → 9/9 全绿。
+- 加载验证需要重启宿主；重启后应看到 `[instruction-memory] mounted: …`，`/instruction-memory/api?method=state`
+  返回 200，设置页出现"指令记忆"。
+
 ## [1.6.9] — 2026-12-11
 
 第四轮审计的**复查批次**。2026-12-11 在桌面端（Electron 0.2.2-rc.5，`dsh-app://app/`）与网页端

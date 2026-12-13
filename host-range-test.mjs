@@ -120,6 +120,13 @@ const COVERED_LINES = [
   // section registered, settings page rendered; 21/21 HTTP assertions after
   // fixing the verification script's two path assertions (false negatives).
   { floor: '0.2.2-alpha.0', below: '0.3.0-0' },
+  // 0.3.0 (the 0.3.0-rc.1 desktop release, 2026-12-12). The tail above stops
+  // at `<0.3.0-0`, so this tuple needs its own line — and `-0` is the floor so
+  // every 0.3.0 prerelease (`alpha.N`, `rc.N`) rides it. Verified live on
+  // 0.3.0-rc.1: the plugin had been judged incompatible and never mounted
+  // (no loader entry, `/instruction-memory/api` 404, no settings section), so
+  // widening this line is what makes the panel and the injection exist at all.
+  { floor: '0.3.0-0', below: '0.4.0-0' },
 ]
 // The tail used to be `>=0.2.0-0` with no upper bound, which asserted
 // compatibility with EVERY future host (9.9.9 satisfied it). It is now a
@@ -502,16 +509,25 @@ const MUST_PASS = [
   // the host 1.4.8 was verified against (2026-11-03, live GUI on this machine)
   '0.2.2-alpha.3',
   '0.2.2',
-  // `0.3.0` is NOT admitted: the tail ends before it, and no line enumerates
-  // that tuple. A future minor has to be added deliberately (see RANGE_TAIL).
-  // `2.0.0-rc.1` is deliberately absent for the same reason as `0.1.8-rc.1`:
-  // its tuple has no comparator, so no range can reach it.
+  // the 0.3.x line: 0.3.0-rc.1 is the desktop release this machine runs
+  // (2026-12-12), and it is the first host the old range actively BLOCKED —
+  // the bundle was dropped with `incompatible-version` before any of its code
+  // ran. `0.3.0-0` is the enumerated floor, so every 0.3.0 prerelease and the
+  // released form ride that line.
+  '0.3.0-0',
+  '0.3.0-alpha.0',
+  '0.3.0-rc.1',
+  '0.3.0',
+  // `0.4.0` is NOT admitted: the 0.3.0 line ends before it, and no line
+  // enumerates that tuple. A future minor has to be added deliberately (see
+  // RANGE_TAIL). `2.0.0-rc.1` is deliberately absent for the same reason as
+  // `0.1.8-rc.1`: its tuple has no comparator, so no range can reach it.
 ]
 
 // Above the declared window, or below the floor: both must be rejected, so
 // neither "supports everything" nor "supports nothing new" can quietly become
 // true. `1.0.0` used to sit in MUST_PASS only because the tail was unbounded.
-const MUST_FAIL = ['0.0.9', '0.1.0', '0.1.2', '0.1.3-alpha.0', '0.1.3-alpha.1', '0.3.0', '0.3.0-rc.1', '0.4.0', '1.0.0', '9.9.9']
+const MUST_FAIL = ['0.0.9', '0.1.0', '0.1.2', '0.1.3-alpha.0', '0.1.3-alpha.1', '0.4.0', '1.0.0', '9.9.9']
 
 for (const version of MUST_PASS) {
   const plain = semver.satisfies(version, declared)
