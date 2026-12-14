@@ -29,6 +29,13 @@
  *   node live-host-smoke.mjs --token <t>        # exchange the launch token for
  *                                               # a session cookie (needed on
  *                                               # every host with an auth fence)
+ *   node live-host-smoke.mjs --diagnose --base http://127.0.0.1:11685
+ *                                               # one request per host, then
+ *                                               # classify the answer (404 /
+ *                                               401 / 403 / 503 / 200) instead
+ *                                               # of measuring. Works for the
+ *                                               # web shell and for a desktop
+ *                                               # app that serves localhost.
  *
  * Exit code: 0 all green, 1 a check failed, 2 no host reachable.
  */
@@ -55,6 +62,7 @@ const TOKEN = strOpt('token')
 const ROUNDS = opt('rounds', 20)
 const AS_JSON = flag('json')
 const REQUIRE_PULLS = flag('require-pulls')
+const DIAGNOSE = flag('diagnose')
 const WANTS_WEB = args.includes('--web')
 const WANTS_DESKTOP = args.includes('--desktop')
 const BASE = strOpt('base')
@@ -271,6 +279,125 @@ function bootstrap (port, token) {
 }
 
 if (TOKEN !== null) for (const host of PORTS) await bootstrap(host.port, TOKEN)
+
+/* ---------------- --diagnose: classify instead of measure ---------------- */
+
+/**
+ * A status code alone does not say who refused. On DSH >= 0.3.0-rc.1 the same
+ * 503 can come from the host's "no connection service" default or from the
+ * connection gate, and a 404 means this plugin's route was never registered.
+ * This mode prints the decisive pair — status + content type — plus the owner,
+ * so "设置页打不开" stops being a guessing game. It never reports a number as
+ * if the route were healthy when it was not.
+ */
+function rawProbe (port, payload, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    const body = JSON.stringify(payload)
+    const req = http.request({
+      host: '127.0.0.1',
+      port,
+      path: API,
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'content-length': Buffer.byteLength(body),
+        origin: 'http://127.0.0.1:' + port,
+        ...(COOKIES.has(port) ? { cookie: COOKIES.get(port) } : {}),
+      },
+    }, (res) => {
+      const chunks = []
+      res.on('data', (c) => chunks.push(c))
+      res.on('end', () => resolve({
+        status: res.statusCode,
+        contentType: String(res.headers['content-type'] ?? ''),
+        text: Buffer.concat(chunks).toString('utf8'),
+      }))
+    })
+    req.on('error', (err) => resolve({ status: 0, contentType: '', text: '', error: err.message }))
+    req.setTimeout(timeoutMs, () => { req.destroy(new Error('timeout after ' + timeoutMs + 'ms')) })
+    req.end(body)
+  })
+}
+
+function classifyProbe (result) {
+  if (result.status === 0) {
+    return {
+      verdict: 'unreachable',
+      exit: 2,
+      hints: ['没有进程在监听：确认宿主已启动，端口用 `--base http://127.0.0.1:<实际端口>` 指定'],
+    }
+  }
+  if (result.status === 200) {
+    let json = null
+    try { json = JSON.parse(result.text) } catch { /* 200 with non-JSON is a finding */ }
+    if (json !== null && json.ok === true) {
+      return { verdict: 'ok', exit: 0, hints: ['插件路由与宿主鉴权都正常；若设置页仍空白，客户端渲染报错见 README「设置页排障」'] }
+    }
+    return { verdict: 'route-answered-not-ok', exit: 1, hints: ['路由可达但返回的不是成功快照：看 body 里的 message'] }
+  }
+  if (result.status === 401 || result.status === 403) {
+    return {
+      verdict: 'auth-fence-refused',
+      exit: 1,
+      hints: [
+        '请求已到宿主的鉴权门，被拒；这是宿主侧行为，不是插件 bug',
+        '带启动令牌重试：`--token <启动令牌>`（走 `GET /?token=…` 换会话 cookie）',
+      ],
+    }
+  }
+  if (result.status === 404) {
+    return {
+      verdict: 'route-not-registered',
+      exit: 1,
+      hints: [
+        '插件没挂载或路由没注册：先看宿主日志有没有 `[instruction-memory]` 的 mounted 行',
+        '若日志里有版本门禁拒绝，按提示把插件升到覆盖当前宿主版本的 release',
+      ],
+    }
+  }
+  if (result.status === 503 && /authentication unavailable/i.test(result.text)) {
+    return {
+      verdict: 'host-no-authorize-listener',
+      exit: 1,
+      hints: [
+        '这是宿主默认值：DSH >= 0.3.0-rc.1 的每条路由默认 auth: required，而没有任何',
+        '`connection` 服务注册 `webserver/authorize` 监听时，宿主在插件 handler 之前就回',
+        '503 text/plain "authentication unavailable" —— 插件自己的 JSON 兜底在这条路径上不可达',
+        '定位：确认该 profile 是否安装了提供 `connection` 的包（web/桌面 profile 都带），',
+        '或改用带 `connection` 的 profile 启动；插件启动日志会打印是否有 connection fence',
+      ],
+    }
+  }
+  if (result.status === 503) {
+    return {
+      verdict: 'connection-refused',
+      exit: 1,
+      hints: ['存在鉴权门但连接被拒（会话/身份问题）；先带 `--token` 再试，仍 503 看宿主日志'],
+    }
+  }
+  return {
+    verdict: 'plugin-answered-http-' + result.status,
+    exit: 1,
+    hints: ['请求已越过宿主鉴权并到达插件：body 里是插件给出的拒绝原因（体积/类型/方法等）'],
+  }
+}
+
+if (DIAGNOSE) {
+  let worst = 0
+  for (const host of PORTS) {
+    const result = await rawProbe(host.port, { method: 'state' })
+    const verdict = classifyProbe(result)
+    worst = Math.max(worst, verdict.exit)
+    console.log('\nDIAGNOSE ' + host.name + '  127.0.0.1:' + host.port)
+    console.log('  status=' + (result.status === 0 ? 'unreachable' : result.status)
+      + (result.status === 0 ? '  error=' + result.error : '')
+      + (result.contentType === '' ? '' : '  content-type=' + result.contentType))
+    if (result.text !== '') console.log('  body=' + JSON.stringify(result.text.slice(0, 160)))
+    console.log('  verdict=' + verdict.verdict)
+    for (const hint of verdict.hints) console.log('  - ' + hint)
+  }
+  process.exit(worst)
+}
 
 const results = []
 for (const host of PORTS) results.push(await probe(host))

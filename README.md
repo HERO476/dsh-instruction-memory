@@ -64,10 +64,10 @@ profile 的解析顺序是 **`$DSH_PROFILE_DIR` → `--profile <名字>` → `$D
 | `ui-test.mjs` | 设置页行为测试：用一个 ~60 行的 React 垫片真实渲染面板、点按钮/填输入框，再断言注入内容随之变化（不出图、不依赖浏览器） |
 | `verify.mjs` | 装载验证：按 DSH 的方式加载两半，并逐项断言 `memory.schema.json` 与代码中的上限一致 |
 | `smoke-test.mjs` | 注入渲染逻辑的单元测试（含「只渲染激活配置集」的隔离断言与 cwd 红线） |
-| `host-range-test.mjs` | 宿主版本范围契约测试：固定矩阵 × 两种 semver 判定模式，把 `peerDependencies`（**被执行的那个**）与 `dsh.engines.dsh` 锁到同一个生成值，并断言第三处副本 `dsh.compatibility.dsh` **不存在**（1.6.1 删除：宿主不读它，留着只会让人以为"改了这里就放宽了兼容"） |
+| `host-range-test.mjs` | 宿主版本范围契约测试：固定矩阵 × 两种 semver 判定模式，把 `peerDependencies`（**被执行的那个**）与 `dsh.engines.dsh` 锁到同一个生成值，并断言第三处副本 `dsh.compatibility.dsh` **不存在**（1.6.1 删除：宿主不读它，留着只会让人以为"改了这里就放宽了兼容"）。`semver` 是 **devDependency**：缺它时该段直接 FAIL（不再打印 `ALL PASS (skipped)`），先 `npm install` |
 | `section-order-test.mjs` | 注入位置契约测试：从**已安装宿主**（profile 树优先，其次桌面 `app.asar`）读出 `SECTION_ORDERS`，断言 `SECTION_ORDER = 950` 未被占用、严格落在 `FILE_REFERENCE(900)` 与 `TOOL_BASH(1000)` 之间、且紧邻下方仍是 `FILE_REFERENCE`。宿主换表时注入块会**静默移位**，这条断言是唯一护栏 |
 | `lint.mjs` | 静态门禁，已并入 `npm test`：`node --check` 解析所有随包发布与本仓库运行的 JS 文件，并断言 `lib/` 里不出现 `@deepseek-ai/*` 的包名导入（插件只该通过宿主传进来的上下文对象接触宿主，按包名 import 会把插件钉死在某个安装位置，在 headless / CI / 检出目录里直接解析失败） |
-| `live-host-smoke.mjs` | 双端冒烟（**1.4.8 起宿主有鉴权门，需 `--token <启动 token>` 换会话 cookie**，否则全 401）：对**正在运行**的 web / 桌面宿主各测 `state` p50/p95、SSE 首事件、注入注册与字符数，并比对两端快照（除 `injection.pulls` 外须逐字段相同）；`npm run smoke:hosts`，`--require-pulls` 可把「从未经历真实 Agent 回合」判为失败。单宿主拓扑（桌面应用自己服务 `11685`）用 `--base http://127.0.0.1:11685`，parity 会**显式跳过**而不是假装比过；`--web` / `--desktop` 各选一端，同时给直接报错、零探测时打印 `NO HOST PROBED` 而不是 `ALL CHECKS PASSED`。**刻意不进 `npm test`**——CI 没有桌面端。1.6.1 起 CI 另有 `workflow_dispatch` 的 `host-smoke` 作业（self-hosted，读 `DSH_GUI_URL` / `DSH_GUI_TOKEN`）；缺凭据时它打印 notice 并跳过，不会让 fork 变红。请求走 Node `http` 直连，绕开 `http_proxy`（否则回环请求也会被代理转发，读数虚高） |
+| `live-host-smoke.mjs` | 双端冒烟（**1.4.8 起宿主有鉴权门，需 `--token <启动 token>` 换会话 cookie**，否则全 401）：对**正在运行**的 web / 桌面宿主各测 `state` p50/p95、SSE 首事件、注入注册与字符数，并比对两端快照（除 `injection.pulls` 外须逐字段相同）；`npm run smoke:hosts`，`--require-pulls` 可把「从未经历真实 Agent 回合」判为失败。单宿主拓扑（桌面应用自己服务 `11685`）用 `--base http://127.0.0.1:11685`，parity 会**显式跳过**而不是假装比过；`--web` / `--desktop` 各选一端，同时给直接报错、零探测时打印 `NO HOST PROBED` 而不是 `ALL CHECKS PASSED`。**`--diagnose` 只发一个请求并按 404/401/403/503/200 给出归属结论**（含 503 纯文本 `authentication unavailable` → 宿主无 authorize 监听），见「双端实机验证」。**刻意不进 `npm test`**——CI 没有桌面端。1.6.1 起 CI 另有 `workflow_dispatch` 的 `host-smoke` 作业（self-hosted，读 `DSH_GUI_URL` / `DSH_GUI_TOKEN`）；缺凭据时它打印 notice 并跳过，不会让 fork 变红。请求走 Node `http` 直连，绕开 `http_proxy`（否则回环请求也会被代理转发，读数虚高） |
 | `docs/demo.html` | 离线演示页：桩掉 DSH 外壳、加载真实 Client 半渲染设置页（1.5.5 起随 npm 包发布，手机上也能直接打开预演布局） |
 | `memory.schema.json` | 手改存储文件用的 JSON Schema（随包发布，并被宿主复制到 `memory.json` 旁边） |
 
@@ -796,6 +796,54 @@ content-type 校验兜底；在**没有**门的 profile 里，1.6.1 起「写方
   早先没有这一条，把服务器绑到局域网地址（`--host <具体 IP>`）的机器等于把"改写此后每一轮
   注入内容"的写入口敞开给整个局域网。设置页在这种状态下会直接显示这条 503 的原因，而不是装作存储是空的。
 
+### 503 "authentication unavailable"：宿主没有鉴权门（DSH ≥ 0.3.0-rc.1）
+
+**症状**：设置页显示「宿主返回 HTTP 503」，`curl` 的响应体是**纯文本** `authentication unavailable`，
+不是本插件那种带 `message` 的 JSON。
+
+**原因（宿主行为，不是插件缺陷）**：0.3.0-rc.1 起 `WebRoute.auth` 默认 `required`，宿主先把请求
+交给 `webserver/authorize`；**若该 profile 发布了 `webServer` 但没有任何 `connection` 服务注册
+`webserver/authorize` 监听**，宿主直接回 `503 text/plain`，请求**到不了**插件 handler。因此
+`DSH_INSTRUCTION_MEMORY_ALLOW_UNGUARDED_WRITES` 在这条路径上**不起作用**（它只影响已经进入
+插件之后的判定）。
+
+**30 秒定位**（不是猜）：
+
+```bash
+# 宿主没在跑会打印 unreachable（退出码 2）；其余情况会打印 status/content-type/verdict
+node live-host-smoke.mjs --diagnose --base http://127.0.0.1:<实际端口>
+
+# 典型输出
+#   status=503  content-type=text/plain
+#   body="authentication unavailable"
+#   verdict=host-no-authorize-listener
+```
+
+插件自己的启动日志也会在**没有** connection 门时打印：
+
+```
+[instruction-memory] settings route registered WITHOUT a connection fence; a host that
+publishes webServer but no connection will answer 503 "authentication unavailable" ...
+```
+
+以及有门时的：
+
+```
+[instruction-memory] connection fence attached; the settings route now requires an authenticated browser session
+```
+
+**处理**：用带 `connection` 的 profile 启动（官方 web / 桌面 profile 都有）；自建 headless 若只挂
+`webServer`，需要自己在宿主侧装一个提供 `webserver/authorize` 监听的服务，否则本插件的设置页
+在这类拓扑上不可达。状态码到归属的完整对照见下表。
+
+| 状态码 / 响应 | 归属 | 含义与下一步 |
+| --- | --- | --- |
+| `404` | 插件未挂载 | 宿主日志无 `[instruction-memory]` mounted 行；或版本门禁拒绝 |
+| `401` / `403` | 宿主鉴权门 | 需要 `--token <启动令牌>` 或宿主的登录会话 |
+| `503` + 纯文本 `authentication unavailable` | **宿主默认值** | 该 profile 没有 `connection` 的 `webserver/authorize` 监听（本节） |
+| `503` + JSON `message` | 插件 | 非回环绑定缺鉴权门、或 `REQUIRE_AUTH_FENCE=1` |
+| `413` / `415` / `400` + JSON | 插件 | 请求体超限、content-type 不符、方法不支持 |
+
 ### 无鉴权写的显式开关（`DSH_INSTRUCTION_MEMORY_ALLOW_UNGUARDED_WRITES`）
 
 1.6.3 起，**没有 `connection` 服务的 profile 默认拒绝所有修改方法**（503）。这是默认行为，
@@ -1122,6 +1170,79 @@ WebView 不是浏览器：它能把 `window.prompt` 保留成函数却永不弹�
 > **证据等级**：以上为代码级适配，`adb devices` 在本机为空，**没有任何真机验证**。
 > 真机验收顺序见 `dsh-memory-verification/DSH-VERSION-COMPAT.md`；第一条永远先确认平台门在位
 > （无 cookie 请求必须返回 `401` 且带 `x-dsh-go-guard: reject`），否则后续结论都不成立。
+
+## 双端实机验证（web + 桌面 `dsh-app://`）
+
+> 这段是**可执行清单**：能自动化的部分用 `live-host-smoke.mjs`，只有渲染进程内才看得到的部分
+> 用 DevTools 里那两段脚本。它不要求先安装桌面应用之外的东西。
+
+### 1. 网页端（普通浏览器）
+
+```bash
+# 先看归属：404=没挂载 / 401,403=鉴权门 / 503 纯文本=宿主无 authorize 监听 / 200=正常
+node live-host-smoke.mjs --diagnose --base http://127.0.0.1:8080
+
+# 再跑完整读数（延迟 / SSE 首事件 / 注入注册 / 跨端快照）
+node live-host-smoke.mjs --web 8080 --token <启动令牌> --require-pulls
+```
+
+| 期望 | 证据 |
+| --- | --- |
+| `verdict=ok` | `--diagnose` 退出码 0 |
+| `state` p50 < 50ms、SSE 首事件有值 | 完整冒烟输出 |
+| 设置页保存后，另一个标签页在 5 秒内看到同样的内容 | SSE 同步（宿主半 `fs.watch` + 轮询 + SSE） |
+
+### 2. 桌面端（应用自己服务 `127.0.0.1:<端口>`）
+
+先拿到端口：应用日志里的 `listening on …`，或
+
+```bash
+# macOS
+lsof -nP -iTCP -sTCP:LISTEN | grep -i node
+# Windows PowerShell
+Get-NetTCPConnection -State Listen | Where-Object LocalPort -lt 65536
+```
+
+```bash
+node live-host-smoke.mjs --diagnose --base http://127.0.0.1:<端口>
+node live-host-smoke.mjs --base http://127.0.0.1:<端口> --token <启动令牌> --require-pulls
+```
+
+> `--base` 是单进程拓扑：脚本会**显式跳过 parity**（不假装比过两端）。桌面端和网页端是同一棵
+> 宿主代码、同一份存储，parity 只在你确实同时跑了两端时才有意义。
+
+**`dsh-app://` 页面内的两步**（Node 发不出自定义 scheme，只能在这里做）。在桌面应用里打开
+开发者工具（设置页 → 右键 → 检查），Console 里执行：
+
+```js
+// ① 路由是否从自定义 scheme 可达（面板的每个请求都走这条路径）
+(async () => {
+  const r = await fetch('instruction-memory/api', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ method: 'state' }),
+  })
+  console.log('origin=', location.origin, 'status=', r.status, 'ct=', r.headers.get('content-type'))
+  console.log((await r.text()).slice(0, 200))
+})()
+```
+
+```js
+// ② SSE 是否能在 dsh-app:// 下建立（返回 true 表示收到首帧）
+(async () => new Promise((resolve) => {
+  const es = new EventSource('instruction-memory/api')
+  const timer = setTimeout(() => { es.close(); resolve(false) }, 5000)
+  es.onmessage = () => { clearTimeout(timer); es.close(); resolve(true) }
+  es.onerror = () => { clearTimeout(timer); es.close(); resolve(false) }
+}))().then((ok) => console.log('SSE first frame:', ok))
+```
+
+| 现象 | 归属 | 下一步 |
+| --- | --- | --- |
+| ① 返回 `status=200` 且 `origin=dsh-app://app` | 正常 | 面板问题只剩渲染层，抓 Console 报错 |
+| ① `Failed to fetch` / `NetworkError` | 桌面外壳 | `dsh-app://` 的 protocol/forward 没有转发这条路径；抓主进程日志 |
+| ① `status=503` + 纯文本 | 宿主 | 该 profile 没有 `connection` 的 `authorize` 监听（见上一节） |
+| ② `false` 但 ① 200 | 桌面外壳 | 自定义 scheme 的流式响应/EventSource 未通；面板仍可手动刷新，但无实时同步 |
 
 ## 发布（维护者）
 

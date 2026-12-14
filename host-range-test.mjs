@@ -244,21 +244,17 @@ function loadSemver() {
 
 const semver = loadSemver()
 if (semver === null) {
-  // A missing semver is only benign when there is no DSH to judge (bare
-  // checkout, CI). If a host IS installed, skipping is precisely the false
-  // green this file exists to prevent: the version gate would go unexercised
-  // while printing "ALL PASS". Name the tree that needs semver and fail.
+  // No semver means NO version-gate evidence — not "nothing to check". This
+  // section used to exit 0 with `ALL PASS (skipped)`, which made a bare
+  // checkout's green log look like the range had been exercised. semver is a
+  // devDependency now, so a missing copy is an incomplete checkout: say how to
+  // fix it and fail, whether or not a DSH install happens to be visible.
   const detected = hostPackageCandidates().find((path) => existsSync(path))
-  if (detected !== undefined) {
-    console.log('FAIL  no semver implementation available, but a DSH install was found at')
-    console.log('      ' + detected)
-    console.log('      add semver where that tree can resolve it, or set DSH_HOME to the profile')
-    console.log('\n1 FAILED')
-    process.exit(1)
-  }
-  console.log('SKIP  no semver implementation available on this machine')
-  console.log('\nALL PASS (skipped)')
-  process.exit(0)
+  console.log('FAIL  no semver implementation available — the version gate cannot be evaluated')
+  if (detected !== undefined) console.log('      a DSH install was found at ' + detected)
+  console.log('      run `npm install` (semver is a devDependency), or set DSH_HOME to a profile that ships it')
+  console.log('\n1 FAILED')
+  process.exit(1)
 }
 console.log('#       semver ' + semver.SEMVER_SPEC_VERSION + ' semantics\n')
 

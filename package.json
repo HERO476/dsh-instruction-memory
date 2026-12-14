@@ -59,6 +59,9 @@
       "optional": true
     }
   },
+  "devDependencies": {
+    "semver": "^7.7.4"
+  },
   "publishConfig": {
     "access": "public"
   },

@@ -69,7 +69,7 @@ ALL PASS
 **F1（测试基础设施，归属：测试）** —— `host-range` 把"没有 semver"处理为整段 SKIP，
 `test-all.mjs` 只按退出码汇总，于是**版本间门禁在最朴素的检出上一条都没跑，日志仍是绿色**。
 这是我在本轮唯一确认的"假绿"入口；它不影响已安装用户的运行时，但会让"新 minor 是否放行"
-在 CI/裸检出上失去证据。修法二选一（本次未改，等确认）：
+在 CI/裸检出上失去证据。修法二选一（**已采用 ①，见 §9**）：
 ① 把 `semver` 作为 `devDependencies`（破坏"零依赖"叙事，但只影响开发）；
 ② 在 `test-all.mjs` 的 summary 里把"有 SKIP 的段"单独标出（至少不再与全跑混淆）。
 
@@ -202,4 +202,30 @@ node section-order-test.mjs                # 放真实 system-prompt 后 6/6
 # /tmp 副本 + npm 自带 semver：host-range 真实断言 0.3.0-rc.1 放行、0.4.0 拒绝
 # /tmp/mount-probe：cordis 4.2.0 + system-prompt/host-webserver 0.3.0-rc.1 真实挂载
 npm run smoke:hosts                        # 本机 ECONNREFUSED，退出码 2
+```
+
+---
+
+## 9. 修复状态（同日，待审阅）
+
+以下改动都在工作树里，**未提交、未推送**：
+
+| # | 状态 | 落点 |
+| --- | --- | --- |
+| F1 | 已修 | `package.json` 增加 `devDependencies.semver`；`host-range-test.mjs` 缺 semver 时直接 FAIL（不再 `ALL PASS (skipped)`）；README 测试表注明先 `npm install` |
+| F2 | 已修 | 本目录 `DSH-VERSION-COMPAT.md` 新增「14. 2026-12-14 复核（1.7.1 × 0.3.0-rc.1）」 |
+| F3 | 已修（插件侧） | `lib/index.js` 启动日志区分有无 connection fence；`live-host-smoke.mjs --diagnose` 归类 404/401/403/503/200；README 新增 503 章节与归属表。宿主代码未改 |
+| F4 | 已补 | README「双端实机验证」：`--diagnose` / `--base` / `--token` 命令 + 桌面 `dsh-app://` Console 两段脚本 + 现象→归属表；`theme-token` / `section-order` 支持 `DSH_THEME_CLIENT` / `DSH_SYSTEM_PROMPT_INDEX` 指向真实 0.3.0-rc.1 包 |
+| F5 | 已修 | 11px 警告色改为 70/30 `warn-label` + `label-primary`（亮 4.90:1、暗 7.63:1）；`theme-token-test.mjs` 新增 11 条断言（含真实 token 对比度） |
+
+验收（含真实 0.3.0-rc.1 包）：
+
+```bash
+npm install                     # semver（devDependency）
+DSH_THEME_CLIENT=<theme>/lib/client.js \
+DSH_SYSTEM_PROMPT_INDEX=<system-prompt>/lib/index.js npm test
+# => ALL SECTIONS PASS (10/10)
+# host-range: admits 0.3.0-rc.1 / rejects 0.4.0（默认与 includePrerelease 两种语义）
+# section-order: [explicit v0.3.0-rc.1] 6 项 PASS
+# theme-token: 25 项 PASS（亮/暗对比度 4.90:1 / 7.63:1）
 ```

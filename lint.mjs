@@ -2,8 +2,9 @@
  * Syntax gate: every file the package ships and every script the repo's own
  * commands run must PARSE.   node lint.mjs
  *
- * There is no ESLint here by design — the test suite stays zero-dependency —
- * so this is the floor instead: a file that does not even parse can pass no
+ * There is no ESLint here by design — the SHIPPED code stays zero-dependency
+ * (the only devDependency is `semver`, used by host-range-test.mjs) — so this
+ * is the floor instead: a file that does not even parse can pass no
  * test. A sweep beats "just import everything" because several maintained
  * files are executed by nothing in the suite: install.mjs and
  * .demo-server.mjs only run on a user's machine, and lib/client.js is loaded

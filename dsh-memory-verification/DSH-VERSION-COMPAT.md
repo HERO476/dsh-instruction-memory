@@ -869,3 +869,99 @@ node live-host-smoke.mjs --desktop 14582 --json --rounds 10
   可用 `powershell -NoProfile -Command "Stop-Process -Id <pid> -Force"`。
 - `lint.mjs` 在 DSH 的 Windows 沙箱下会误报 `13 FAILED TO PARSE`（`spawnSync` 的管道 stdio 被拒，
   `res.status` 为 `null`）；逐个 `node --check` 13/13 通过，CI 不受影响。
+
+## 14. 2026-12-14 复核（插件 1.7.1）：宿主 `0.3.0-rc.1` 桌面端 / 网页端契约面
+
+### 14.1 结论
+
+| 面 | 判定 | 依据等级 |
+| --- | --- | --- |
+| `0.3.0-rc.1` 版本区间 | **放行** | L1：npm `latest` 实测，`semver` 两种语义（默认 / `includePrerelease`）均 admitted |
+| 主题 token / 注入位置 | **不变** | L2：用真实 `dsh-client-ui-theme` / `dsh-system-prompt` 跑 13 项 + 6 项断言全 PASS |
+| 宿主半真实挂载 | **适配** | L3：`cordis 4.2.0` + 真实 `system-prompt` + `host-webserver`：路由 200、SSE 200、section 注册、`{{…}}` 字面量保留 |
+| 桌面 `dsh-app://` 端到端 | **未验证** | 本机无桌面应用；可执行步骤见 README「双端实机验证」 |
+
+> **本轮没有新的运行时缺陷**：10 段测试无 FAIL，L2/L3 均通过。发现的 F1/F3/F5 是测试假绿、
+> 宿主默认值与浅色对比度，不是「插件在 0.3.0-rc.1 上坏掉」。
+
+### 14.2 版本事实
+
+- npm `@deepseek-ai/dsh`：`latest` = `0.3.0-rc.1`（`2026-12-12T11:59:11Z`），`alpha` = `0.3.0-alpha.1`
+  （`2026-12-11T14:07:07Z`），无 `0.3.0` 正式版、无 `0.4.x`。
+- ⚠️ 子包的 `latest` dist-tag 仍是占位的 `0.0.1-rc.1`；**真实版本走 `next`**。按 `@latest` 装子包会
+  装错版本，复核时必须写全 `@0.3.0-rc.1`。
+- 插件：`1.7.1`（npm `latest` 同值）。区间尾部 `>=0.3.0-0 <0.4.0-0` 覆盖 rc.1，并与
+  `dsh.engines.dsh` 逐字节同值（`host-range-test.mjs` 断言）。
+
+### 14.3 L2：用真实 0.3.0-rc.1 发布物替换两个 SKIP
+
+此前 `section-order` / `theme-token` 在裸检出上打印 SKIP（本机没有宿主），"绿"里不含这两项。
+把真实包解出来指给测试后：
+
+```bash
+npm pack @deepseek-ai/dsh-client-ui-theme@0.3.0-rc.1
+npm pack @deepseek-ai/dsh-system-prompt@0.3.0-rc.1
+# 解包后：
+DSH_THEME_CLIENT=<dir>/package/lib/client.js node theme-token-test.mjs
+DSH_SYSTEM_PROMPT_INDEX=<dir>/package/lib/index.js node section-order-test.mjs
+```
+
+| 测试 | 结果 |
+| --- | --- |
+| `theme-token` | 25 项 PASS：14 条既有断言 + 11 条 warn-ink（4 个选择器 × 回退/混合 + 亮暗两套真实对比度 4.90:1 / 7.63:1） |
+| `section-order` | 6 项 PASS：`FILE_REFERENCE=900`、`TOOL_BASH=1000`、`950` 仍空 |
+
+### 14.4 L3：真实挂载（不是桩）
+
+```bash
+mkdir /tmp/mount-probe && cd /tmp/mount-probe && npm init -y
+npm i @deepseek-ai/cordis@4.2.0 \
+      @deepseek-ai/dsh-system-prompt@0.3.0-rc.1 \
+      @deepseek-ai/dsh-host-webserver@0.3.0-rc.1 --no-audit --no-fund
+```
+
+用 `DSH_HOME=<临时目录>` 把 `lib/index.js` 挂进真实 cordis；`sessionProjections` 用最小替身
+（`register()` 返回带 `stateOf()` 的句柄），`connection` 用满足宿主契约的替身（`peer.signal`
+必填，否则宿主 `authorize()` 抛 `reading 'aborted'`）：
+
+| 断言 | 读数 |
+| --- | --- |
+| `ctx.systemPrompt.section` | `function` |
+| `POST {method:'state'}` | `200`，`ok:true` |
+| `POST {method:'save-entry'}` | `200`，`rev` +1 |
+| 段落列表 | 含 `instruction-memory` |
+| `renderPrompt(assemble())` | 含字面 `{{upstream}}`（`interpolate:false` 生效） |
+| `injection` | `registered:true`、`chars>0`、`pulls:1` |
+| `GET Accept: text/event-stream` | `200`，首帧 `retry: 5000\n\n` |
+
+### 14.5 宿主默认值：`503 authentication unavailable`（F3，归属宿主）
+
+`0.3.0-rc.1` 的 `WebRoute.auth` 默认 `required`，`WebServer.authorize()` 在没有
+`webserver/authorize` 监听时直接回 `503 text/plain "authentication unavailable"`。单挂
+`systemPrompt + webServer`（无 `connection`）时实测：
+
+```
+status=503  content-type=text/plain  body="authentication unavailable"
+```
+
+此时请求**到不了**插件 handler，插件自己的 loopback 兜底不可达。插件侧因此补了：
+
+- 启动日志：无 fence 时打印 `settings route registered WITHOUT a connection fence …`，有 fence 时
+  打印 `connection fence attached; …`（默认可见，不再只在 debug 下）。
+- `live-host-smoke.mjs --diagnose`：按 404/401/403/503/200 分类并给出归属，503 纯文本单独归类为
+  `host-no-authorize-listener`。
+- README「503 "authentication unavailable"」一节与状态码归属表。
+
+### 14.6 本轮同时修掉的证据/测试问题
+
+| # | 修复 | 证据 |
+| --- | --- | --- |
+| F1 | `semver` 进 `devDependencies`；缺 semver 时 `host-range` **直接 FAIL**，不再 `ALL PASS (skipped)` | `npm test` 中 host-range 真跑，`0.3.0-rc.1` admitted、`0.4.0` rejected |
+| F5 | 11px 警告色从 `warn-label`（琥珀 600）改为 70/30 混 `label-primary`；亮 4.90:1、暗 7.63:1 | 新增 8 条断言（4 条静态 + 2 条真实对比度 + 回退） |
+| F4 | README 增「双端实机验证」：`--diagnose` / `--base` / `--token` 命令，桌面 `dsh-app://` 的 Console 两段脚本与现象→归属表 | 本节 14.1 的"未验证"项由此可执行 |
+
+### 14.7 仍然没有验证的（不得当作已验证）
+
+- 桌面应用真实渲染进程里的保存/删除/导出、`dsh-app://` 下的 SSE（Console 脚本已给出，需真机执行）。
+- 网页端真实浏览器里的视觉确认（对比度是静态计算 + 真实 token 值，不是像素采样）。
+- 真实 Agent 回合下的 `pulls` 增长（L3 的 `pulls:1` 来自手动 `assemble()`）。

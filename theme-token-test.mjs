@@ -181,11 +181,17 @@ check(
 // Cross-check the frozen list against an installed theme package when one is
 // reachable, so a renamed token upstream cannot hide behind this allowlist.
 const themeCandidates = [
+  // Explicit override: lets a reviewer point the check at an unpacked release
+  // (e.g. `npm pack @deepseek-ai/dsh-client-ui-theme@0.3.0-rc.1`) without
+  // pretending that tarball is an installed host under ~/.dsh.
+  typeof process.env.DSH_THEME_CLIENT === 'string' && process.env.DSH_THEME_CLIENT !== ''
+    ? process.env.DSH_THEME_CLIENT
+    : null,
   fileURLToPath(new URL('node_modules/@deepseek-ai/dsh-client-ui-theme/lib/client.js', import.meta.url)),
   join(homedir(), '.dsh', 'profiles', 'node_modules', '@deepseek-ai', 'dsh-client-ui-theme', 'lib', 'client.js'),
   join(homedir(), '.dsh', 'profiles', 'desktop', 'node_modules', '@deepseek-ai', 'dsh-client-ui-theme', 'lib', 'client.js'),
   join(homedir(), '.dsh', 'profiles', 'web', 'node_modules', '@deepseek-ai', 'dsh-client-ui-theme', 'lib', 'client.js'),
-]
+].filter((candidate) => candidate !== null)
 const themePath = themeCandidates.find((candidate) => existsSync(candidate))
 if (themePath === undefined) {
   console.log('SKIP  no installed dsh-client-ui-theme to cross-check the allowlist against')
@@ -273,8 +279,152 @@ check(
   lightBackgrounds.join(' | '),
 )
 
+/* ---------------- F5: the 11px warning ink must clear AA ---------------- */
+
+/**
+ * The theme defines `--dsw-alias-state-warn-label` as amber-600 (#dd8629) in
+ * BOTH themes. That is fine on the dark theme's #232324 (5.6:1) but only
+ * 2.8:1 on the light theme's white surface at the 11px tag size. 1.7.1 left
+ * that as "known"; the fix is a 70/30 mix toward the theme's primary label,
+ * which keeps the warning hue and follows the theme's polarity.
+ *
+ * Two independent assertions: the stylesheet keeps the mix (so a future edit
+ * cannot quietly drop back to raw amber-600), and — when a theme package is
+ * reachable — the mix actually clears 4.5:1 in both themes.
+ */
+const WARN_INK = /^\.im-(tag-high|tag-off|tag-sim-mid|warn)$/
+const warnInkRules = rules.filter((rule) => WARN_INK.test(rule.selector.trim()))
+check(
+  'warn ink: all four warning-word rules are present',
+  warnInkRules.length === 4,
+  warnInkRules.map((rule) => rule.selector).join(', '),
+)
+for (const selector of ['.im-tag-high', '.im-tag-off', '.im-tag-sim-mid', '.im-warn']) {
+  const rule = warnInkRules.find((candidate) => candidate.selector.trim() === selector)
+  const colors = rule === undefined ? [] : rule.decls.filter((decl) => decl.prop === 'color')
+  check(
+    'warn ink: ' + selector + ' keeps the token-only fallback',
+    colors.some((decl) => /^var\(\s*--dsw-alias-state-warn-label/.test(decl.value)),
+    colors.map((decl) => decl.value).join(' | '),
+  )
+  check(
+    'warn ink: ' + selector + ' mixes 70% warn-label into the primary label',
+    colors.some(
+      (decl) =>
+        /^color-mix\(\s*in srgb,\s*var\(\s*--dsw-alias-state-warn-label/.test(decl.value)
+        && /\b70%/.test(decl.value)
+        && /var\(\s*--dsw-alias-label-primary/.test(decl.value),
+    ),
+    colors.map((decl) => decl.value).join(' | '),
+  )
+}
+
+/** Linear-light luminance + WCAG contrast, for the mix above. */
+function luminance(hex) {
+  const h = hex.replace('#', '')
+  const full = h.length === 3 ? h.split('').map((ch) => ch + ch).join('') : h
+  const [r, g, b] = [0, 2, 4].map((at) => {
+    const c = parseInt(full.slice(at, at + 2), 16) / 255
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+function mixHex(a, b, weight) {
+  const pa = a.replace('#', '')
+  const pb = b.replace('#', '')
+  let out = ''
+  for (const at of [0, 2, 4]) {
+    const channel = Math.round(parseInt(pa.slice(at, at + 2), 16) * weight + parseInt(pb.slice(at, at + 2), 16) * (1 - weight))
+    out += channel.toString(16).padStart(2, '0')
+  }
+  return '#' + out
+}
+
+/** The block of `selector` that carries the alias DEFINITIONS (brace matched). */
+function aliasBlock(sourceText, selector) {
+  // `--dsw-alias-bg-base` is the sentinel: the small `body{--dsw-alias-font…}`
+  // blocks define one or two aliases and must not be mistaken for the table.
+  const definesAlias = /--dsw-alias-bg-base\s*:/
+  let from = 0
+  for (;;) {
+    const at = sourceText.indexOf(selector, from)
+    if (at < 0) return null
+    const open = sourceText.indexOf('{', at)
+    if (open < 0) return null
+    let depth = 0
+    for (let i = open; i < sourceText.length; i += 1) {
+      if (sourceText[i] === '{') depth += 1
+      else if (sourceText[i] === '}') {
+        depth -= 1
+        if (depth === 0) {
+          const body = sourceText.slice(open + 1, i)
+          if (definesAlias.test(body)) return body
+          break
+        }
+      }
+    }
+    from = at + selector.length
+  }
+}
+
+/** Resolve aliases → static palette → #hex, or null when not a plain colour. */
+function colourResolver(themeSource, block) {
+  const statics = new Map()
+  for (const match of themeSource.matchAll(/(--dsw-static-[a-z0-9-]+)\s*:\s*([^;}]+)/g)) {
+    if (!statics.has(match[1])) statics.set(match[1], match[2].trim())
+  }
+  const aliases = new Map()
+  for (const match of block.matchAll(/(--dsw-alias-[a-z0-9-]+)\s*:\s*([^;}]+)/g)) aliases.set(match[1], match[2].trim())
+  function resolve(value, depth) {
+    if (typeof value !== 'string' || depth > 6) return null
+    const reference = value.trim().match(/^var\(\s*(--[a-z0-9-]+)\s*(?:,[^)]*)?\)$/)
+    if (reference === null) return /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(value.trim()) ? value.trim() : null
+    const name = reference[1]
+    return resolve(aliases.get(name) ?? statics.get(name), depth + 1)
+  }
+  return (name) => resolve(aliases.get(name), 0)
+}
+
+if (themePath === undefined) {
+  console.log('SKIP  no theme package: the warn-ink contrast pair is unmeasured (set DSH_THEME_CLIENT to measure)')
+} else {
+  const themeSource = readFileSync(themePath, 'utf8')
+  const themes = [
+    ['light', aliasBlock(themeSource, 'body{')],
+    ['dark', aliasBlock(themeSource, 'body[data-ds-dark-theme]{')],
+  ]
+  let measured = 0
+  for (const [name, block] of themes) {
+    if (block === null) {
+      console.log('SKIP  theme: no ' + name + ' alias block to measure')
+      continue
+    }
+    const resolve = colourResolver(themeSource, block)
+    const warn = resolve('--dsw-alias-state-warn-label')
+    const primary = resolve('--dsw-alias-label-primary')
+    const surface = resolve('--dsw-alias-bg-base') ?? resolve('--dsw-alias-bg-layer-1')
+    if (warn === null || primary === null || surface === null) {
+      console.log('SKIP  theme: the ' + name + ' warn/primary/base tokens are not plain hex colours')
+      continue
+    }
+    const ratio = contrast(mixHex(warn, primary, 0.7), surface)
+    measured += 1
+    check(
+      'warn ink: 70/30 warn mix clears 4.5:1 in the ' + name + ' theme (' + warn + ' on ' + surface + ')',
+      ratio >= 4.5,
+      ratio.toFixed(2) + ':1',
+    )
+  }
+  if (measured === 0) console.log('SKIP  theme: no theme block yielded a measurable pair')
+}
+
 if (failures > 0) {
   console.log('\n' + failures + ' CHECK(S) FAILED')
   process.exit(1)
 }
 console.log('\nALL PASS')
+

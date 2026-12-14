@@ -194,6 +194,16 @@ function versionBeside(path) {
 function hostCopies() {
   const copies = []
   const seen = new Set()
+  // Explicit override for review runs: `npm pack @deepseek-ai/dsh-system-prompt@<v>`
+  // (or a tarball URL) can be unpacked anywhere and pointed at here, so the
+  // ordering fact is asserted against a REAL release without installing a host.
+  const override = typeof process.env.DSH_SYSTEM_PROMPT_INDEX === 'string'
+    ? process.env.DSH_SYSTEM_PROMPT_INDEX.trim()
+    : ''
+  if (override !== '' && existsSync(override)) {
+    seen.add(resolve(override))
+    copies.push({ source: readFileSync(override, 'utf8'), where: override, kind: 'explicit', version: versionBeside(override) })
+  }
   for (const archive of desktopAsarCandidates()) {
     if (!existsSync(archive) || seen.has(archive)) continue
     seen.add(archive)
