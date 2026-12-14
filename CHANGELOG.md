@@ -7,6 +7,67 @@
 > 1.0.13 起由 CI 经 OIDC Trusted Publishing 发布（首个带 provenance 的版本）。
 > 这些历史 tag **不应回填**——npm 上的版本号已被占用。
 
+## [1.7.2] — 未发布（2026-12-14 工作树）
+
+**0.3.0-rc.1 复核后的收尾：一处对比度修复 + 测试门禁不再假绿 + 503 的归属诊断**。
+本节内容已在工作树完成 `npm test`，**尚未发版、未打 tag**；发版时把 `package.json` 同步为
+`1.7.2` 并打 `v1.7.2`，由 CI Trusted Publishing（OIDC）发布。
+
+### 修复（`lib/client.js`，F5）
+
+浅色主题下 11px 警告小标签只有 **2.8:1**（`--dsw-alias-state-warn-label` 在亮/暗两套主题里
+都是琥珀 600 `#dd8629`，压在白色面上）。1.7.1 把它列为"已知不覆盖"，本节按插件边界修掉：
+
+- `.im-tag-high` / `.im-tag-off` / `.im-tag-sim-mid` / `.im-warn` 的警告字色改为
+  `color-mix(in srgb, var(--dsw-alias-state-warn-label) 70%, var(--dsw-alias-label-primary))`。
+  混入主题自己的前景色，既保留警告色相，又跟随主题极性：
+  - 浅色：`#9f6323` on `#ffffff` → **4.90:1**
+  - 深色：`#e5a968` on `#151517` → **7.63:1**（原 5.6:1 也一并提升）
+- 原 `color:` 声明保留在前，作为不支持 `color-mix()` 的引擎的回退；未新增硬编码色值，
+  未引入新 token。
+
+### 修复（`lib/index.js`，F3）
+
+- 有 connection 门时，启动日志由 debug 升为默认可见：
+  `connection fence attached; the settings route now requires an authenticated browser session`。
+- 路由注册后延迟一个 tick 检查：若仍无 `connection` 门，打印
+  `settings route registered WITHOUT a connection fence …`，直接说明 DSH ≥ 0.3.0-rc.1 会在插件
+  handler 之前回 `503 text/plain "authentication unavailable"`。延迟是为了不与同轮次的 connection
+  注入抢跑，避免健康 profile 上的误报。
+
+### 新增（`live-host-smoke.mjs --diagnose`，F3/F4）
+
+单请求模式：不测延迟，只按 **404 / 401 / 403 / 503 / 200** 给出归属结论，503 纯文本单独归类为
+`host-no-authorize-listener`，并打印下一步。退出码 0 正常、1 可定位拒绝、2 不可达。
+桌面端直接 `--base http://127.0.0.1:<应用端口>`；`dsh-app://` 页面内的 fetch / EventSource 两段
+检查写在 README「双端实机验证」。
+
+### 测试（F1/F2/F4/F5）
+
+- `semver` 纳入 **devDependency**（运行时仍零 npm 依赖；不加 lockfile）。`host-range-test.mjs`
+  在缺 semver 时**直接 FAIL exit 1**，删除原来的 `SKIP … ALL PASS (skipped)`——裸检出上的绿不再
+  掩盖版本闸门未执行。
+- `section-order-test.mjs` 支持 `DSH_SYSTEM_PROMPT_INDEX`，`theme-token-test.mjs` 支持
+  `DSH_THEME_CLIENT`：可指向 `npm pack` 出来的真实 0.3.0-rc.1 包，不必伪造 `~/.dsh` 安装。
+- `theme-token-test.mjs` 新增 11 条 warn-ink 断言：4 个选择器 ×（token 回退 + 70/30 混合），
+  以及在真实主题包上解析亮/暗别名表、计算 WCAG 对比度 ≥ 4.5。
+- `dsh-memory-verification/DSH-VERSION-COMPAT.md` 新增 §14（1.7.1 × 0.3.0-rc.1 的 L1/L2/L3 记录）；
+  同日审计报告追加修复状态。
+
+### 验证
+
+```bash
+DSH_THEME_CLIENT=<theme>/lib/client.js \
+DSH_SYSTEM_PROMPT_INDEX=<system-prompt>/lib/index.js npm test
+# => 10/10 段全绿
+# host-range: admits 0.3.0-rc.1 / rejects 0.4.0（默认与 includePrerelease 两种语义）
+# section-order: [explicit v0.3.0-rc.1] 6 项 PASS
+# theme-token: 25 项 PASS（亮 4.90:1 / 暗 7.63:1）
+```
+
+仍**未验证**：桌面渲染进程内的保存/删除/导出与 `dsh-app://` 下的 SSE、真实浏览器像素采样、
+真实 Agent 回合下的 `pulls` 增长。这些需要真机，步骤见 README「双端实机验证」。
+
 ## [1.7.1] — 2026-12-13
 
 **可读性修补：深色主题下的"白色按钮看不见字"**。2026-12-13 经 CI Trusted Publishing（OIDC）发布，
