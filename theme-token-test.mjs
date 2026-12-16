@@ -273,6 +273,197 @@ check(
   lightBackgrounds.join(' | '),
 )
 
+/* ------------------------------------------------------------------ *
+ * 1.7.2 — warning words cleared 4.5:1 in BOTH themes
+ *
+ * Measured before the fix on the 0.3.0-rc.3 theme package:
+ *   --dsw-alias-state-warn-label = --dsw-static-amber-600 = #dd8629
+ *   on the white card (#fff) 2.79:1; on the light layer (#f9fafb) 2.67:1.
+ * `.im-warn` (12px body copy) had the same problem and still used warn-label
+ * even though 1.7.1's changelog said it had moved to label-primary.
+ *
+ * The fix mixes warn-label with the theme's own primary ink (which flips
+ * with the theme) and uses primary ink for `.im-warn`. These assertions pin
+ * both the shape of that fix and the resulting contrast, computed from the
+ * installed theme package's real values — not from numbers copied into a
+ * comment. If no theme package is installed the numeric half is skipped,
+ * exactly like the allowlist cross-check above.
+ * ------------------------------------------------------------------ */
+const warnInkRules = rules.filter((rule) =>
+  rule.decls.some((decl) => decl.prop === 'color' && decl.value.includes('--dsw-alias-state-warn-label')),
+)
+check(
+  'warn ink: at least three warning-tag rules carry an ink colour',
+  warnInkRules.length >= 3,
+  'found ' + warnInkRules.length,
+)
+for (const rule of warnInkRules) {
+  const color = rule.decls.find((decl) => decl.prop === 'color')
+  const mixedWithInk = color !== undefined
+    && /^color-mix\(\s*in srgb,/.test(color.value)
+    && color.value.includes('--dsw-alias-state-warn-label')
+    && color.value.includes('--dsw-alias-label-primary')
+  check(
+    'warn ink: ' + rule.selector + ' mixes warn-label with label-primary instead of using it raw',
+    mixedWithInk,
+    color === undefined ? 'no color' : color.value,
+  )
+}
+const warnRule = rules.find((rule) => rule.selector === '.im-warn')
+check(
+  'warn ink: .im-warn uses the primary ink token',
+  warnRule !== undefined
+    && warnRule.decls.some((decl) => decl.prop === 'color' && /^var\(\s*--dsw-alias-label-primary/.test(decl.value)),
+  warnRule === undefined ? 'rule not found' : JSON.stringify(warnRule.decls.filter((decl) => decl.prop === 'color')),
+)
+
+if (themePath === undefined) {
+  console.log('SKIP  no installed dsh-client-ui-theme to compute warning-ink contrast against')
+} else {
+  const themeText = readFileSync(themePath, 'utf8')
+  /** Parse `--x: value;` pairs out of one declaration block. */
+  const parseVars = (body) => {
+    const map = new Map()
+    for (const part of body.split(';')) {
+      const cut = part.indexOf(':')
+      if (cut < 0) continue
+      map.set(part.slice(0, cut).trim(), part.slice(cut + 1).trim())
+    }
+    return map
+  }
+  /** Static palette values are literals; collect them once from the whole sheet. */
+  const statics = new Map()
+  for (const match of themeText.matchAll(/(--dsw-static-[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{3,8})\b/g)) {
+    if (!statics.has(match[1])) statics.set(match[1], match[2])
+  }
+  const bodyBlocks = new Map()
+  // The closing brace is a lookahead, not part of the match: consecutive
+  // blocks (`body{…}body[data-ds-dark-theme]{…}`) must both be reachable.
+  for (const match of themeText.matchAll(/(?:^|[}\s])(body(?:\[data-ds-dark-theme\])?)\s*\{([^}]*)(?=\})/g)) {
+    const vars = parseVars(match[2])
+    if (vars.has('--dsw-alias-state-warn-label')) bodyBlocks.set(match[1], vars)
+  }
+  const resolveColor = (vars, name, depth = 0) => {
+    if (depth > 8) return undefined
+    const raw = vars.get(name) ?? statics.get(name)
+    if (typeof raw !== 'string') return undefined
+    const ref = raw.match(/^var\(\s*(--[a-z0-9-]+)\s*\)$/)
+    if (ref !== null) return resolveColor(vars, ref[1], depth + 1)
+    return /^#[0-9a-fA-F]{3,8}$/.test(raw) ? raw : undefined
+  }
+  const rgb = (hex) => {
+    let h = hex.replace('#', '')
+    if (h.length === 3) h = h.split('').map((ch) => ch + ch).join('')
+    return [0, 2, 4].map((index) => parseInt(h.slice(index, index + 2), 16))
+  }
+  const luminance = (c) => {
+    const lin = c.map((value) => {
+      const s = value / 255
+      return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+    })
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+  }
+  const contrast = (a, b) => {
+    const la = luminance(a)
+    const lb = luminance(b)
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+  }
+  const mixed = (a, b, p) => a.map((value, index) => Math.round(value * p + b[index] * (1 - p)))
+  const pctMatch = warnInkRules.length === 0
+    ? null
+    : (warnInkRules[0].decls.find((decl) => decl.prop === 'color')?.value ?? '').match(/var\([^)]*\)\s*([0-9.]+)%/)
+  const mixPercent = pctMatch === null || pctMatch === undefined ? NaN : Number(pctMatch[1])
+  check(
+    'warn ink: the mix ratio is declared explicitly in the stylesheet',
+    Number.isFinite(mixPercent) && mixPercent > 0 && mixPercent <= 100,
+    String(mixPercent),
+  )
+  if (Number.isFinite(mixPercent)) {
+    const themes = [
+      ['light', 'body', '#ffffff'],
+      ['dark', 'body[data-ds-dark-theme]', '#232324'],
+    ]
+    for (const [label, selector, cardBg] of themes) {
+      const vars = bodyBlocks.get(selector)
+      const warn = vars === undefined ? undefined : resolveColor(vars, '--dsw-alias-state-warn-label')
+      const ink = vars === undefined ? undefined : resolveColor(vars, '--dsw-alias-label-primary')
+      const layer = vars === undefined ? undefined : resolveColor(vars, '--dsw-alias-bg-layer-1')
+      check(
+        'warn ink:' + label + ' theme resolves warn-label, label-primary and bg-layer-1',
+        warn !== undefined && ink !== undefined && layer !== undefined,
+        JSON.stringify({ warn, ink, layer }),
+      )
+      if (warn === undefined || ink === undefined || layer === undefined) continue
+      const mixedInk = mixed(rgb(warn), rgb(ink), mixPercent / 100)
+      const ratio = contrast(mixedInk, rgb(layer))
+      console.log('INFO  warn ink ' + label + ': ' + warn + ' @ ' + mixPercent + '% + ' + ink + ' -> rgb(' + mixedInk.join(',') + ') on ' + layer + ' = ' + ratio.toFixed(2) + ':1')
+      check(
+        'warn ink: ' + label + ' theme mixed warning ink clears WCAG AA 4.5:1 on the card',
+        ratio >= 4.5,
+        ratio.toFixed(2) + ':1',
+      )
+      const cardRatio = contrast(mixedInk, rgb(cardBg))
+      console.log('INFO  warn ink ' + label + ' on measured card ' + cardBg + ' = ' + cardRatio.toFixed(2) + ':1')
+      check(
+        'warn ink: ' + label + ' theme mixed warning ink clears 4.5:1 on the measured card background',
+        cardRatio >= 4.5,
+        cardRatio.toFixed(2) + ':1',
+      )
+      const bodyInk = contrast(rgb(ink), rgb(layer))
+      console.log('INFO  .im-warn ' + label + ': label-primary on ' + layer + ' = ' + bodyInk.toFixed(2) + ':1')
+      check(
+        'warn ink: ' + label + ' theme .im-warn primary ink clears 4.5:1 on the card',
+        bodyInk >= 4.5,
+        bodyInk.toFixed(2) + ':1',
+      )
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 1.7.2 — narrow settings dialog: the master row must stack
+ *
+ * At 390x844 the right half of the master row was squeezed to ~50px:
+ * "暂停注入…" rendered one character per line and "总开关" wrapped. The
+ * stylesheet below 560px only fixed .im-grid2 and the batch-tag field.
+ * These checks pin the responsive rules AND the JSX hook that lets them
+ * target this one row (a rule on `.im-row` alone would restyle every row).
+ * ------------------------------------------------------------------ */
+const narrowStart = css.indexOf('@media (max-width:560px)')
+const narrowBlock = narrowStart < 0 ? '' : css.slice(narrowStart, css.indexOf('\n}', narrowStart))
+check('narrow: the 560px media block exists', narrowBlock !== '')
+check(
+  'narrow: the master row is the one that wraps inside the 560px media block',
+  /\.im-master-row\s*\{[^}]*flex-wrap\s*:\s*wrap/.test(narrowBlock),
+  narrowBlock.slice(0, 300),
+)
+check(
+  'narrow: the master column takes the full row and left-aligns its controls',
+  /\.im-master-row\s+\.im-master-col\s*\{[^}]*flex\s*:\s*1\s+1\s+100%[^}]*align-items\s*:\s*flex-start/.test(narrowBlock),
+  narrowBlock.slice(0, 300),
+)
+check(
+  'narrow: pause controls left-align when stacked',
+  /\.im-master-row\s+\.im-pause-row[\s\S]*?justify-content\s*:\s*flex-start/.test(narrowBlock),
+  narrowBlock.slice(0, 400),
+)
+const btnRule = rules.find((rule) => rule.selector === '.im-btn')
+check(
+  'narrow: buttons never break a label into one character per line',
+  btnRule !== undefined && btnRule.decls.some((decl) => decl.prop === 'white-space' && decl.value === 'nowrap'),
+  JSON.stringify(btnRule === undefined ? null : btnRule.decls),
+)
+const switchRule = rules.find((rule) => rule.selector === '.im-switch')
+check(
+  'narrow: the master switch label stays on one line',
+  switchRule !== undefined && switchRule.decls.some((decl) => decl.prop === 'white-space' && decl.value === 'nowrap'),
+  JSON.stringify(switchRule === undefined ? null : switchRule.decls),
+)
+check(
+  'narrow: the master row JSX actually carries the im-master-row hook',
+  source.includes("className: 'im-row im-master-row'"),
+)
+
 if (failures > 0) {
   console.log('\n' + failures + ' CHECK(S) FAILED')
   process.exit(1)

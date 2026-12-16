@@ -7,6 +7,72 @@
 > 1.0.13 起由 CI 经 OIDC Trusted Publishing 发布（首个带 provenance 的版本）。
 > 这些历史 tag **不应回填**——npm 上的版本号已被占用。
 
+## [1.7.2] — 2026-12-17（未发布）
+
+**可读性 + 窄屏修补：警告文字的两套主题对比度，以及 390px 设置页里被挤成竖排的主控区**。
+本地修复，尚未发布到 npm、无 tag。
+
+### 症状
+
+- **浅色主题，警告色文字只有 2.79:1**（白卡片 `#ffffff` 上）。受影响的是 11px 的
+  `.im-tag-high`（高优先级）、`.im-tag-off`（已暂停/已省略）、`.im-tag-sim-mid`（本地预演中风险），
+  以及 12px 的 `.im-warn` 警告正文。深色主题下 `warn-label` 尚可（5.62:1），但 `.im-warn` 的 12px
+  正文也只有 5.62:1，未达到正文的最佳可读性。
+- **390×844 视口（窄屏 / 手机 WebView / 桌面窗口被拖窄）**：主控行「指令记忆」标题在左、
+  开关与「暂停注入…」在右的左右布局里，右侧列被挤到约 50px 宽，「暂停注入…」被逐字折成
+  **竖排**（每行 1–2 个字）、「总开关」折成两行。功能仍可用，是纯可读性/触控目标缺陷。
+
+### 根因
+
+1. `--dsw-alias-state-warn-label` 在 0.3.0-rc.3 主题包里是 `--dsw-static-amber-600` = `#dd8629`
+   （不是插件 fallback 写的 `#b45309`）。它在浅色卡片上只有 2.79:1、在浅色层 `#f9fafb` 上
+   2.67:1；`warn-primary`（`#f59e0b`）更糟。1.7.1 的更新日志写的「警告条正文已改到
+   `--dsw-alias-label-primary`」与 1.7.1 的实际样式不符——`.im-warn` 仍在使用 `warn-label`。本版更正。
+2. `@media (max-width:560px)` 当时只处理了 `.im-grid2` 与 `.im-batch-tags`：主控行 `.im-row`
+   没有任何换行规则，`.im-btn` 也没有 `white-space:nowrap`，中文标签可以在任意字符处折行。
+
+### 修复（仅 `lib/client.js` 的样式表与主控行 JSX）
+
+- `.im-tag-high` / `.im-tag-off` / `.im-tag-sim-mid` 的前景改为
+  `color-mix(in srgb, var(--dsw-alias-state-warn-label,#dd8629) 55%, var(--dsw-alias-label-primary,#0f1115))`。
+  `label-primary` 随主题翻转，一条声明同时覆盖浅色（深琥珀）与深色（暖沙色），不硬编码颜色。
+- `.im-warn` 改用 `var(--dsw-alias-label-primary,#1f2329)`，与 1.7.1 原本承诺的设计一致。
+- 主控行 JSX 加上 `im-master-row` 钩子类；`@media (max-width:560px)` 新增：
+  `.im-master-row { flex-wrap:wrap }`、
+  `.im-master-row .im-master-col { flex:1 1 100%; align-items:flex-start }`、
+  `.im-master-row .im-pause-row, .im-master-row .im-pause-bar { justify-content:flex-start }`。
+  只作用于这一行，不改其它 `.im-row`。
+- `.im-btn` 与 `.im-switch` 加 `white-space:nowrap`，任何按钮/开关标签都不再被逐字竖排。
+
+### 测试
+
+- `theme-token-test.mjs` 新增断言：
+  - 任何把 `--dsw-alias-state-warn-label` 当前景色（`color`）的规则必须与
+    `--dsw-alias-label-primary` 做 `color-mix(in srgb, …)`，否则失败；`.im-warn` 必须使用
+    `--dsw-alias-label-primary`；混色比例必须在样式表里显式写出。
+  - 用本机已安装主题包的真实值解析 `body` 与 `body[data-ds-dark-theme]` 两套变量，对
+    `bg-layer-1` 与实测卡片底色分别计算混色后对比度，两套主题都须 ≥ 4.5:1
+    （无主题包时该数值半段 SKIP，静态形状断言仍执行）。
+  - 窄屏：560px 媒体块内必须有 `im-master-row` 换行、列占满并左对齐、暂停控件左对齐；
+    `.im-btn`/`.im-switch` 必须 `white-space:nowrap`；JSX 必须真的带上 `im-master-row`。
+- `node test-all.mjs` → 10/10 段全绿。
+- 浏览器实测（隔离 web profile，DSH `0.3.0-rc.3`，Edge headless；Chromium `getComputedStyle` 取值后算 WCAG 对比度）：
+
+  | 元素 | 浅色 修前 | 浅色 修后 | 深色 修前 | 深色 修后 |
+  |---|---|---|---|---|
+  | `.im-tag-high`（真实 UI 的「高」标签） | 2.79（按修前规则算） | **6.71** | 5.62 | **8.88** |
+  | `.im-tag-off`（注入同 class 量取） | 2.79 | **6.71** | 5.62 | **8.88** |
+  | `.im-tag-sim-mid`（注入同 class 量取） | 2.79 | **6.71** | 5.62 | **8.88** |
+  | `.im-warn` 警告正文 | 2.79 | **18.90** | 5.62 | **15.03** |
+
+- 窄屏实测（390×844，真实设置页）：`.im-master-row` 计算值 `flex-wrap: wrap`；
+  `.im-master-col` 宽 322px（整行）且左对齐；「暂停注入…」按钮 83×28、单行
+  （`white-space:nowrap`，`scrollWidth` = `clientWidth` = 81）；「总开关」57×19 单行；
+  文档与 `.im-root` 均无横向溢出（`scrollWidth == clientWidth`）；控制台 0 error。
+- 生效方式：`lib/client.js` 由宿主每次从磁盘读取，设置页刷新/重开即生效，无需重启 DSH。
+- 仍未做：真实桌面窗口内的人工点击复核（本会话 Windows 拒绝把该窗口交给工具前台）；
+  改动是纯客户端 CSS/JSX，桌面壳与网页端共用同一份 bundle。
+
 ## [1.7.1] — 2026-12-13
 
 **可读性修补：深色主题下的"白色按钮看不见字"**。2026-12-13 经 CI Trusted Publishing（OIDC）发布，
@@ -41,6 +107,8 @@ tag `v1.7.1`，带 provenance。
 - 删掉两个不存在的 token，警告底改用
   `color-mix(in srgb, var(--dsw-alias-state-warn-primary) N%, transparent)`，两种主题下都随主题走。
 - 警告条正文 → `--dsw-alias-label-primary`（12px 文字不再落在 ~2.8:1）；
+  （**1.7.2 更正**：这一条在 1.7.1 实际发布的 `lib/client.js` 里并未落地——`.im-warn` 当时仍用
+  `warn-label`。该声明与 1.7.2 的修复一起才真正生效，见 [1.7.2]。）
   高危/已暂停小标签 → `--dsw-alias-state-warn-label`。
 - chip 关闭按钮的硬编码 `rgba(0,0,0,.08)` hover → `--dsw-alias-interactive-bg-hover`。
 
@@ -75,6 +143,8 @@ tag `v1.7.1`，带 provenance。
 
 - 11px 的警告小标签在浅色主题下是 2.8:1：那正是 DSH 官方 `--dsw-alias-state-warn-label` 的色值，
   这里不自造更深的颜色去覆盖官方 token。
+  （**1.7.2 已修复**：改为与随主题翻转的 `--dsw-alias-label-primary` 做 `color-mix(in srgb, … 55%, …)`，
+  不硬编码颜色；浏览器实测浅色 6.71:1、深色 8.88:1，见 [1.7.2]。）
 - 真实窗口里的逐屏复核需要在桌面端点开设置页刷新后由人眼确认；本节的数据来自同一套 token 的浏览器渲染。
 
 ## [1.7.0] — 2026-12-13
