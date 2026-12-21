@@ -7,6 +7,40 @@
 > 1.0.13 起由 CI 经 OIDC Trusted Publishing 发布（首个带 provenance 的版本）。
 > 这些历史 tag **不应回填**——npm 上的版本号已被占用。
 
+## [1.7.3] — 2026-12-21（未发布）
+
+**UI 修补：有指令时筛选栏标签被压成两行/竖排，以及浅色主题错误红文字对比度不足**。
+本地修复，尚未发布到 npm、无 tag。
+
+### 症状
+
+- 列表中只要有至少 1 条指令，筛选栏「生效方式 / 状态 / 排序」三个标签就折成两行（1440px 实测标签高 38px、宽 136/100/124px）；
+  390px 窄屏下变成「生效/方式」竖向堆叠，下拉框挤成两列。
+- 浅色主题下 `--dsw-alias-state-error-primary` 为 `#ec1313`，白底对比度 4.4976:1，略低于 WCAG AA 的 4.5:1；
+  删除按钮、已截断标签、错误提示与本地预演高风险标签都使用这个颜色。
+
+### 根因
+
+1. `.im-select { width:100% }` 在 `.im-fselect` 这个 flex 标签内部，让 select 抢走宽度，匿名文本项被压缩换行。
+2. 错误文字直接使用主题的 error-primary：该 token 在浅色下只到 4.4976:1。
+
+### 修复（仅 lib/client.js 的样式表）
+
+- `.im-fselect` 增加 `white-space:nowrap; flex:0 0 auto`，新增 `.im-fselect .im-select-sm { width:auto; flex:0 0 auto }`；
+  外层 `.im-filter-selects` 继续以 `flex-wrap:wrap` 整组换行。
+- `.im-btn-danger`（含 hover）、`.im-tag-cut`、`.im-err`、`.im-tag-sim-high` 改用
+  `color-mix(in srgb, var(--dsw-alias-state-error-primary,#ec1313) 80%, var(--dsw-alias-label-primary,#0f1115))`。
+
+### 测试
+
+- `theme-token-test.mjs` 新增：筛选栏规则静态断言（nowrap + flex + select 自然宽度 + 外层允许换行）；
+  错误红混色形状与两套主题下的 WCAG AA 数值断言（浅色 6.28:1、深色 5.89:1，按安装主题包实算）。
+- `npm test` → 10/10 段全绿。
+- 隔离网页端（npm DSH 0.3.0-rc.4，Edge headless）实测：1440px 与 390px 三个标签均单行（高 26px），
+  390px 无横向溢出；浅色错误红文字 6.29:1、深色 5.90:1。
+- 真实桌面端（Electron 0.3.0-rc.4，独立 DSH_HOME/userData，CDP 连接 `dsh-app://app/`）实测：
+  标签高 25px 单行；删除按钮与已截断标签 6.29:1；`POST /instruction-memory/api` 与 SSE 均 200，0 console error。
+
 ## [1.7.2] — 2026-12-17
 
 **可读性 + 窄屏修补：警告文字的两套主题对比度，以及 390px 设置页里被挤成竖排的主控区**。

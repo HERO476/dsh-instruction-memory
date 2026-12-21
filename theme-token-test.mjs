@@ -418,6 +418,72 @@ if (themePath === undefined) {
       )
     }
   }
+
+  /* 1.7.3 — error words clear 4.5:1 in both themes too. The light theme's
+     --dsw-alias-state-error-primary is #ec1313: 4.4976:1 on the white card,
+     a hair under AA. Mixing it 80/20 with the theme's primary ink fixes it. */
+  const errorInkRules = rules.filter((rule) =>
+    rule.decls.some((decl) => decl.prop === 'color' && decl.value.includes('--dsw-alias-state-error-primary')),
+  )
+  check(
+    'error ink: the error-text rules were found',
+    errorInkRules.length >= 4,
+    'found ' + errorInkRules.length,
+  )
+  for (const rule of errorInkRules) {
+    const color = rule.decls.find((decl) => decl.prop === 'color')
+    const mixedWithInk = color !== undefined
+      && /^color-mix\(\s*in srgb,/.test(color.value)
+      && color.value.includes('--dsw-alias-state-error-primary')
+      && color.value.includes('--dsw-alias-label-primary')
+    check(
+      'error ink: ' + rule.selector + ' mixes error-primary with label-primary instead of using it raw',
+      mixedWithInk,
+      color === undefined ? 'no color' : color.value,
+    )
+  }
+  const errorPctMatch = errorInkRules.length === 0
+    ? null
+    : (errorInkRules[0].decls.find((decl) => decl.prop === 'color')?.value ?? '').match(/var\([^)]*\)\s*([0-9.]+)%/)
+  const errorPct = errorPctMatch === null || errorPctMatch === undefined ? NaN : Number(errorPctMatch[1])
+  check(
+    'error ink: the mix ratio is declared explicitly in the stylesheet',
+    Number.isFinite(errorPct) && errorPct > 0 && errorPct <= 100,
+    String(errorPct),
+  )
+  if (Number.isFinite(errorPct)) {
+    const themes = [
+      ['light', 'body', '#ffffff'],
+      ['dark', 'body[data-ds-dark-theme]', '#232324'],
+    ]
+    for (const [label, selector, cardBg] of themes) {
+      const vars = bodyBlocks.get(selector)
+      const error = vars === undefined ? undefined : resolveColor(vars, '--dsw-alias-state-error-primary')
+      const ink = vars === undefined ? undefined : resolveColor(vars, '--dsw-alias-label-primary')
+      const layer = vars === undefined ? undefined : resolveColor(vars, '--dsw-alias-bg-layer-1')
+      check(
+        'error ink:' + label + ' theme resolves error-primary, label-primary and bg-layer-1',
+        error !== undefined && ink !== undefined && layer !== undefined,
+        JSON.stringify({ error, ink, layer }),
+      )
+      if (error === undefined || ink === undefined || layer === undefined) continue
+      const mixedInk = mixed(rgb(error), rgb(ink), errorPct / 100)
+      const ratio = contrast(mixedInk, rgb(layer))
+      console.log('INFO  error ink ' + label + ': ' + error + ' @ ' + errorPct + '% + ' + ink + ' -> rgb(' + mixedInk.join(',') + ') on ' + layer + ' = ' + ratio.toFixed(2) + ':1')
+      check(
+        'error ink: ' + label + ' theme mixed error ink clears WCAG AA 4.5:1 on the card',
+        ratio >= 4.5,
+        ratio.toFixed(2) + ':1',
+      )
+      const cardRatio = contrast(mixedInk, rgb(cardBg))
+      console.log('INFO  error ink ' + label + ' on measured card ' + cardBg + ' = ' + cardRatio.toFixed(2) + ':1')
+      check(
+        'error ink: ' + label + ' theme mixed error ink clears 4.5:1 on the measured card background',
+        cardRatio >= 4.5,
+        cardRatio.toFixed(2) + ':1',
+      )
+    }
+  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -462,6 +528,38 @@ check(
 check(
   'narrow: the master row JSX actually carries the im-master-row hook',
   source.includes("className: 'im-row im-master-row'"),
+)
+
+/* ------------------------------------------------------------------ *
+ * 1.7.3 — filter row: the labelled selects must not squeeze their labels
+ *
+ * `.im-select { width:100% }` is right for the form fields but wrong inside
+ * the `.im-fselect` flex label: with one or more entries in the list, the
+ * 生效方式 / 状态 / 排序 labels collapsed to 38px-high two-line stacks at
+ * 1440px (measured in DSH 0.3.0-rc.4 web) and looked vertical at 390px.
+ * The label must stay one line and take its natural width; the wrapping
+ * container `.im-filter-selects` moves whole labels to the next row.
+ * ------------------------------------------------------------------ */
+const fselectRule = rules.find((rule) => rule.selector === '.im-fselect')
+check(
+  'filter row: the label never wraps and never shrinks below its content',
+  fselectRule !== undefined
+    && fselectRule.decls.some((decl) => decl.prop === 'white-space' && decl.value === 'nowrap')
+    && fselectRule.decls.some((decl) => decl.prop === 'flex' && /^0\s+0\s+auto$/.test(decl.value)),
+  JSON.stringify(fselectRule === undefined ? null : fselectRule.decls),
+)
+const fselectSelectRule = rules.find((rule) => rule.selector === '.im-fselect .im-select-sm')
+check(
+  'filter row: the select inside the flex label keeps its natural width',
+  fselectSelectRule !== undefined
+    && fselectSelectRule.decls.some((decl) => decl.prop === 'width' && decl.value === 'auto')
+    && fselectSelectRule.decls.some((decl) => decl.prop === 'flex' && /^0\s+0\s+auto$/.test(decl.value)),
+  JSON.stringify(fselectSelectRule === undefined ? null : fselectSelectRule.decls),
+)
+check(
+  'filter row: the wrapping container still exists for narrow layouts',
+  rules.some((rule) => rule.selector === '.im-filter-selects'
+    && rule.decls.some((decl) => decl.prop === 'flex-wrap' && decl.value === 'wrap')),
 )
 
 if (failures > 0) {
