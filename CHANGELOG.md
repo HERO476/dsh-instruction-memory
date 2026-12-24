@@ -7,6 +7,43 @@
 > 1.0.13 起由 CI 经 OIDC Trusted Publishing 发布（首个带 provenance 的版本）。
 > 这些历史 tag **不应回填**——npm 上的版本号已被占用。
 
+## [1.8.0] — 2026-12-24（未发布）
+
+**兼容 DSH 0.4.0-alpha.1：新增 0.4.0 枚举段并把 0.4.0-alpha.1 列入真实启动验证**。
+本地修复，尚未发布到 npm、无 tag。
+
+### 症状
+
+- npm `alpha` 通道的 DSH `0.4.0-alpha.1`（2026-12-23 发布）启动时打印
+  `dsh: skipping profile bundle "dsh-instruction-memory": ... incompatible with dsh 0.4.0-alpha.1`，
+  插件整包被丢弃：设置页没有「指令记忆」栏目、`/instruction-memory/api` 无路由、注入不生效。
+- 根因只是版本声明：兼容范围最后一段是 `>=0.3.0-0 <0.4.0-0`，而 semver 的预发布门禁要求
+  比较符与新版本 tuple 相同，`0.4.0-alpha.1` 的 tuple 没有任何一段能接住。
+
+### 修复（仅声明与测试，无运行时代码改动）
+
+- `host-range-test.mjs` 的 `COVERED_LINES` 增加
+  `{ floor: '0.4.0-0', below: '0.5.0-0' }`；`MUST_PASS` 增加 `0.4.0-0` / `0.4.0-alpha.0` /
+  `0.4.0-alpha.1` / `0.4.0`，`MUST_FAIL` 的 `0.4.0` 换成 `0.5.0`（新上限必须仍被拒）。
+- `package.json` 的 `peerDependencies` 与 `dsh.engines.dsh` 同步为生成值，末段追加
+  `>=0.4.0-0 <0.5.0-0`；README 的兼容范围代码块同步。
+- 0.4.0-alpha.1 的破坏性升级项逐条核对后均不涉及本插件：`ctx.on()` 未使用第三个布尔参数
+  （唯一监听 `session/event` 只有两个参数）、`inject` 只用 `systemPrompt` / `connection` /
+  `webServer` / `slots` / `locale`（无关联子服务键名）、不导出/使用 `agentCarrier`、
+  `parentAgentOptionsForDelegation`、`outputSchema`，也不实现 JobRegistry 或挂载工具注册表。
+
+### 测试
+
+- `npm test` → 10/10 段全绿；`host-range-test.mjs` ALL PASS（0.4.0 两种 semver 判定模式均放行，
+  0.5.0 仍拒绝）。
+- 隔离网页端（npm `@deepseek-ai/dsh@0.4.0-alpha.1`，独立 DSH_HOME）：API 实机检测 **23/23**
+  （证据 `dsh-memory-verification/out/compat-1016-live-alpha4-range.json`）；
+  设置页渲染、暂停/恢复、版本历史与回滚、源码模式、导出下载全部通过；
+  1440px 与 390px 筛选标签均单行、无横向溢出；错误红 6.29:1（浅）/ 5.90:1（深）；
+  25 个 POST 200、SSE 200、0 error。
+- 说明：0.4.0-alpha.1 只发布了 npm 运行时（无桌面安装包），因此本版在该版本上的验证是
+  **网页端宿主**；True 桌面端（Electron）当前为 0.3.0-rc.5，1.7.3 的桌面端验证见上一节。
+
 ## [1.7.3] — 2026-12-21
 
 **UI 修补：有指令时筛选栏标签被压成两行/竖排，以及浅色主题错误红文字对比度不足**。

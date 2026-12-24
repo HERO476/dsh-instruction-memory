@@ -127,6 +127,14 @@ const COVERED_LINES = [
   // (no loader entry, `/instruction-memory/api` 404, no settings section), so
   // widening this line is what makes the panel and the injection exist at all.
   { floor: '0.3.0-0', below: '0.4.0-0' },
+  // 0.4.0 (npm dist-tag `alpha` pointed at 0.4.0-alpha.1 on 2026-12-23). Same
+  // tuple rule as every line above: `-0` is the floor so alpha.N / rc.N / the
+  // released form all ride it. Verified live on 0.4.0-alpha.1 (2026-12-24):
+  // before this line the loader printed `skipping profile bundle
+  // "dsh-instruction-memory": ... incompatible with dsh 0.4.0-alpha.1` and the
+  // plugin never mounted; with it the settings section renders and the route
+  // answers 23/23 live assertions.
+  { floor: '0.4.0-0', below: '0.5.0-0' },
 ]
 // The tail used to be `>=0.2.0-0` with no upper bound, which asserted
 // compatibility with EVERY future host (9.9.9 satisfied it). It is now a
@@ -518,7 +526,16 @@ const MUST_PASS = [
   '0.3.0-alpha.0',
   '0.3.0-rc.1',
   '0.3.0',
-  // `0.4.0` is NOT admitted: the 0.3.0 line ends before it, and no line
+  // the 0.4.x line: 0.4.0-alpha.1 is npm's `alpha` tag (2026-12-23) and the
+  // first host whose loader dropped this bundle for want of a line. Live on
+  // 2026-12-24: without the line `dsh 0.4.0-alpha.1` printed
+  // `skipping profile bundle "dsh-instruction-memory"` and the plugin was
+  // absent; with it the panel mounts and 23/23 live assertions pass.
+  '0.4.0-0',
+  '0.4.0-alpha.0',
+  '0.4.0-alpha.1',
+  '0.4.0',
+  // `0.5.0` is NOT admitted: the 0.4.0 line ends before it, and no line
   // enumerates that tuple. A future minor has to be added deliberately (see
   // RANGE_TAIL). `2.0.0-rc.1` is deliberately absent for the same reason as
   // `0.1.8-rc.1`: its tuple has no comparator, so no range can reach it.
@@ -527,7 +544,7 @@ const MUST_PASS = [
 // Above the declared window, or below the floor: both must be rejected, so
 // neither "supports everything" nor "supports nothing new" can quietly become
 // true. `1.0.0` used to sit in MUST_PASS only because the tail was unbounded.
-const MUST_FAIL = ['0.0.9', '0.1.0', '0.1.2', '0.1.3-alpha.0', '0.1.3-alpha.1', '0.4.0', '1.0.0', '9.9.9']
+const MUST_FAIL = ['0.0.9', '0.1.0', '0.1.2', '0.1.3-alpha.0', '0.1.3-alpha.1', '0.5.0', '1.0.0', '9.9.9']
 
 for (const version of MUST_PASS) {
   const plain = semver.satisfies(version, declared)
