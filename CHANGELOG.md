@@ -7,10 +7,34 @@
 > 1.0.13 起由 CI 经 OIDC Trusted Publishing 发布（首个带 provenance 的版本）。
 > 这些历史 tag **不应回填**——npm 上的版本号已被占用。
 
-## [1.8.0] — 2026-12-24（未发布）
+## [1.8.1] — 2026-12-30
+
+**文档修正：更正 1.8.0 的发布状态，并补齐 DSH 0.4.0-rc.1 桌面端 + 网页端的实测记录**。
+2026-12-30 经 CI Trusted Publishing（OIDC）发布，tag `v1.8.1`，带 provenance。本版无代码改动。
+
+### 修复（仅文档：`CHANGELOG.md`、`README.md`）
+
+- `CHANGELOG.md`：`[1.8.0]` 节此前标着「未发布 / 尚未发布到 npm、无 tag」，与事实不符——1.8.0 已于
+  2026-12-24 发布（npm `latest`，tag `v1.8.0`，带 provenance）。已改为已发布状态，并补充 npm 发布时间
+  （2026-12-24T06:33:26Z）。
+- `CHANGELOG.md`：`[1.8.0]` 节新增「2026-12-27 复查：DSH 0.4.0-rc.1（桌面端 + 网页端）」小节，记录隔离
+  网页端与隔离真实桌面端（Electron）的实测结果；同时注明约 500px 极窄窗下宿主设置对话框导航栏截断
+  「指令记忆」项是 DSH 设置壳行为，不是插件面板缺陷。
+- `README.md`：兼容性「① 真实启动」覆盖列补入 `0.3.0-rc.4`、`0.4.0-alpha.1`、`0.4.0-rc.1`，并新增
+  脚注 ⁽⁷⁾ 说明各版本实测内容与证据文件。
+
+### 测试
+
+- `node check-metadata.mjs` → 通过；`node test-all.mjs` → 10/10 段全绿（exit 0）。
+- 0.4.0-rc.1 隔离网页端（npm `@deepseek-ai/dsh@0.4.0-rc.1`）与隔离真实桌面端（Electron 0.4.0-rc.1）
+  分别 23/23 API 断言通过，设置页在两端实机截图验证；证据见
+  `dsh-memory-verification/out/compat-1016-live-rc1-{1.8.0,desktop-1.8.0}.json` 与
+  `…-rc1-{web-panel,web-panel-dark}.png`、`…-rc1-desktop-panel.jpg`。
+
+## [1.8.0] — 2026-12-24
 
 **兼容 DSH 0.4.0-alpha.1：新增 0.4.0 枚举段并把 0.4.0-alpha.1 列入真实启动验证**。
-本地修复，尚未发布到 npm、无 tag。
+2026-12-24 经 CI Trusted Publishing（OIDC）发布，tag `v1.8.0`，带 provenance（npm 发布时间 2026-12-24T06:33:26Z）。
 
 ### 症状
 
@@ -43,6 +67,23 @@
   25 个 POST 200、SSE 200、0 error。
 - 说明：0.4.0-alpha.1 只发布了 npm 运行时（无桌面安装包），因此本版在该版本上的验证是
   **网页端宿主**；True 桌面端（Electron）当前为 0.3.0-rc.5，1.7.3 的桌面端验证见上一节。
+
+### 2026-12-27 复查：DSH 0.4.0-rc.1（桌面端 + 网页端）
+
+- `npm test` → 10/10 段全绿（exit 0）；`engines.dsh` 范围接纳 0.4.0-rc.1，section order 950 仍落在
+  FILE_REFERENCE(900) 与 TOOL_BASH(1000) 之间。
+- 隔离网页端（npm `@deepseek-ai/dsh@0.4.0-rc.1`，独立 DSH_HOME + link 本仓库）：API 实机检查 **23/23**
+  （证据 `dsh-memory-verification/out/compat-1016-live-rc1-1.8.0.json`）；Edge headless 实测设置页
+  1440×960 浅色/深色、390×844（无横向溢出、筛选标签单行 26px）、新增保存→已挂载 368 字符、查看实际
+  注入内容、暂停 30 分钟→立即恢复、删除回 0 条，0 console error/warning。
+- 隔离真实桌面端（Electron 0.4.0-rc.1，独立 userData/DSH_HOME）：账号菜单 → 设置 → 指令记忆面板渲染
+  完整；新增保存 → 已挂载 401 字符；删除 → 未挂载、共 0 条；同进程内置 web 宿主 API 检查 **23/23**
+  （证据 `dsh-memory-verification/out/compat-1016-live-rc1-desktop-1.8.0.json`）；0 console error。
+  截图证据 `…-rc1-web-panel.png`、`…-rc1-web-panel-dark.png`、`…-rc1-desktop-panel.jpg`。
+- 0.4.0-rc.1 安装包的升级指南在 0.4.0-alpha.3 之后仅有 `@deepseek-ai/dsh-llm/types` 映射表声明一条，
+  与本插件无关；0.4.0-alpha.4 → 0.4.0-rc.1 之间无新增升级条目。
+- 已知宿主行为（非本插件缺陷）：DSH 0.4.0-rc.1 设置对话框在约 500px 极窄宽度下导航栏会横向滚动并
+  截断「指令记忆」项；插件面板自身在 390px 下无横向溢出。
 
 ## [1.7.3] — 2026-12-21
 
